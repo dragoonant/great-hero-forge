@@ -23,7 +23,8 @@ interface PointerTrack {
   lastTime: number;
   lastAngle: number;
   angleAccum: number;
-  flickFired: boolean;
+  lastFlickTime: number;
+  samples: Array<{ fx: number; fy: number; t: number }>;
 }
 
 export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
@@ -110,7 +111,8 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
         lastTime: now,
         lastAngle: unit.facingAngle,
         angleAccum: 0,
-        flickFired: false,
+        lastFlickTime: 0,
+        samples: [{ fx, fy, t: now }],
       });
     } else {
       pointersRef.current.set(e.pointerId, {
@@ -123,7 +125,8 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
         lastTime: now,
         lastAngle: unit.facingAngle,
         angleAccum: 0,
-        flickFired: false,
+        lastFlickTime: 0,
+        samples: [{ fx, fy, t: now }],
       });
     }
   };
@@ -143,7 +146,8 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
         lastTime: performance.now(),
         lastAngle: 0,
         angleAccum: 0,
-        flickFired: false,
+        lastFlickTime: 0,
+        samples: [{ fx, fy, t: performance.now() }],
       });
       setBoxRect({ x1: fx, y1: fy, x2: fx, y2: fy });
     } else {
@@ -178,13 +182,18 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
       const unit = playerUnits.find((u) => u.uid === track.uid);
       onMoveUnit(track.uid, fx, fy, true);
 
-      // Gesture recognition for authentic arcade card flicks & swirls!
+      // Maintain a rolling ~130ms touch sample window so 120Hz/ProMotion touchscreens
+      // detect quick flicks accurately instead of failing on tiny 8ms frame deltas!
+      track.samples.push({ fx, fy, t: now });
+      while (track.samples.length > 2 && now - track.samples[0].t > 135) {
+        track.samples.shift();
+      }
+
       const dx = fx - track.lastFx;
       const dy = fy - track.lastFy;
       const moveDist = Math.hypot(dx, dy);
-      const velocity = moveDist / (dtMs / 1000); // board-units per second
 
-      if (unit && moveDist > 0.008) {
+      if (unit && moveDist > 0.003) {
         const ang = Math.atan2(dy, dx);
         let dAng = ang - track.lastAngle;
         while (dAng > Math.PI) dAng -= Math.PI * 2;
@@ -192,20 +201,31 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
         track.angleAccum += Math.abs(dAng);
         track.lastAngle = ang;
 
-        if (!track.flickFired) {
+        const oldest = track.samples[0];
+        const winDx = fx - oldest.fx;
+        const winDy = fy - oldest.fy;
+        const winDist = Math.hypot(winDx, winDy);
+        const winSec = Math.max(0.016, (now - oldest.t) / 1000);
+        const winVelocity = winDist / winSec;
+        const winAngle = Math.atan2(winDy, winDx);
+        const canGesture = now - track.lastFlickTime > 420;
+
+        if (canGesture) {
           // Swordsman Swirl / rapid back-and-forth (斬撃)
-          if (unit.card.unitClass === 'sword' && track.angleAccum > 2.4 && velocity > 0.45) {
-            onTriggerClassAction(unit.uid, ang);
-            track.flickFired = true;
+          if (unit.card.unitClass === 'sword' && track.angleAccum > 2.0 && winVelocity > 0.35) {
+            onTriggerClassAction(unit.uid, winAngle);
+            track.lastFlickTime = now;
+            track.angleAccum = 0;
           }
-          // Spearman / Gunner crisp flick (槍撃 / 射撃)
+          // Spearman / Gunner crisp flick (槍撃 / 射撃) — tuned for 60Hz, 120Hz iPhone & mouse
           else if (
             (unit.card.unitClass === 'spear' || unit.card.unitClass === 'gun') &&
-            velocity > 1.85 &&
-            moveDist > 0.025
+            winDist >= 0.042 &&
+            winVelocity >= 0.72
           ) {
-            onTriggerClassAction(unit.uid, ang);
-            track.flickFired = true;
+            onTriggerClassAction(unit.uid, winAngle);
+            track.lastFlickTime = now;
+            track.samples = [{ fx, fy, t: now }];
           }
         }
       }

@@ -527,14 +527,29 @@ export function triggerSpearThrust(
   if (!unit || unit.zone !== 'field' || unit.card.unitClass !== 'spear') return false;
   if (unit.inMelee || unit.siegeZone !== 'none' || unit.spearThrustCooldown > 0) return false;
 
-  const angle = directionAngle ?? unit.facingAngle;
+  // Smart aim assist: if no direction passed (e.g. tap ⚡技 or double-tap), aim at nearest enemy in reach!
+  let angle = directionAngle ?? unit.facingAngle;
+  if (directionAngle === undefined) {
+    let bestD = 0.28;
+    for (const enemy of state.units) {
+      if (enemy.team === unit.team || enemy.zone !== 'field' || enemy.isAmbushHidden || enemy.isStealthHidden) {
+        continue;
+      }
+      const d = dist(unit.x, unit.y, enemy.x, enemy.y);
+      if (d < bestD) {
+        bestD = d;
+        angle = Math.atan2(enemy.y - unit.y, enemy.x - unit.x);
+      }
+    }
+  }
+
   unit.facingAngle = angle;
   unit.spearThrustAngle = angle;
-  unit.spearThrustTimer = 0.45;
-  unit.spearThrustCooldown = 2.4;
+  unit.spearThrustTimer = 0.55;
+  unit.spearThrustCooldown = 2.0;
   unit.isAmbushHidden = false;
 
-  const reach = getEffectiveSpearLength(unit) * 1.15;
+  const reach = getEffectiveSpearLength(unit) * 1.25;
   const tipX = unit.x + Math.cos(angle) * reach;
   const tipY = unit.y + Math.sin(angle) * reach;
 
@@ -547,7 +562,7 @@ export function triggerSpearThrust(
     angle,
     color: unit.team === 'player' ? '#38bdf8' : '#f87171',
     age: 0,
-    duration: 0.45,
+    duration: 0.52,
   });
 
   state.pendingSfx.push('spear_thrust');
@@ -557,9 +572,9 @@ export function triggerSpearThrust(
   for (const enemy of state.units) {
     if (enemy.team === unit.team || enemy.zone !== 'field' || enemy.isAmbushHidden) continue;
     const d = dist(unit.x, unit.y, enemy.x, enemy.y);
-    if (d <= reach + 0.045) {
+    if (d <= reach + 0.055) {
       const angleToEnemy = Math.atan2(enemy.y - unit.y, enemy.x - unit.x);
-      if (angleDiff(angle, angleToEnemy) <= 0.62) {
+      if (angleDiff(angle, angleToEnemy) <= 0.85) {
         const defMight = getEffectiveMight(enemy, state.elapsedSec);
         const dmg = Math.max(6, (10 + (attMight - defMight) * 1.6) * (0.9 + unit.card.cost * 0.12));
         applyDamage(state, unit, enemy, dmg, 'spear_thrust');
@@ -575,7 +590,10 @@ export function triggerSpearThrust(
     const st = unit.team === 'player' ? state.stats : state.enemyStats;
     st.spearThrustsLanded += 1;
     teamState.styleGauge = Math.min(300, teamState.styleGauge + 10 + unit.card.cost * 5);
-    pushCallout(state, '槍撃!', 'SPEAR THRUST', tipX, tipY, '#38bdf8');
+    pushCallout(state, '槍撃!', 'SPEAR THRUST!', tipX, tipY, '#38bdf8', 'major');
+  } else if (unit.team === 'player') {
+    // Immediate visual confirmation that flick registered even if enemy was out of range
+    pushCallout(state, '槍撃', 'THRUST (OUT OF RANGE)', tipX, tipY, '#94a3b8');
   }
 
   return true;

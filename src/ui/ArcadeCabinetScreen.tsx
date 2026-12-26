@@ -898,14 +898,14 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
             <button
               onClick={handleCastStratagem}
               disabled={!canCastStratagem}
-              className={`col-span-2 py-2.5 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
+              className={`py-2.5 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
                 canCastStratagem
                   ? 'bg-gradient-to-b from-red-500 to-red-800 border-amber-300 text-white shadow-md'
                   : 'bg-red-950/40 border-red-900/60 text-red-300/45'
               }`}
             >
-              <span className="font-serif font-black text-sm">計略</span>
-              <span className="text-[8px] font-bold mt-0.5">STRATAGEM</span>
+              <span className="font-serif font-black text-xs">計略</span>
+              <span className="text-[7px] font-bold mt-0.5">SKILL</span>
             </button>
 
             <button
@@ -917,7 +917,7 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
               }`}
             >
               <span className="text-[10px] font-black">ロック</span>
-              <span className="text-[8px]">LOCK</span>
+              <span className="text-[7px]">LOCK</span>
             </button>
 
             <button
@@ -930,7 +930,7 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
               }`}
             >
               <span className="text-[10px] font-black">流派</span>
-              <span className="text-[8px]">{nextStyleTier <= 3 ? `T${nextStyleTier}` : 'MAX'}</span>
+              <span className="text-[7px]">{nextStyleTier <= 3 ? `T${nextStyleTier}` : 'MAX'}</span>
             </button>
 
             <button
@@ -943,32 +943,50 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
               }`}
             >
               <span className="text-[10px] font-black">戦器</span>
-              <span className="text-[8px]">ART</span>
+              <span className="text-[7px]">ART</span>
             </button>
 
-            <div className="flex flex-col gap-1">
-              <button
-                onClick={() => handleTriggerClassAction()}
-                disabled={!activeSupportsManualAction}
-                className={`flex-1 rounded-lg border text-[8px] font-black flex items-center justify-center ${
-                  activeSupportsManualAction
-                    ? 'bg-amber-500 text-black border-amber-300'
-                    : 'bg-stone-900 border-stone-800 text-stone-600'
-                }`}
-              >
-                ⚡技
-              </button>
-              <button
-                onClick={() => setGroupMode((g) => !g)}
-                className={`flex-1 rounded-lg border text-[8px] font-black flex items-center justify-center ${
-                  groupMode
-                    ? 'bg-amber-500 text-black border-amber-300'
-                    : 'bg-stone-900 border-stone-700 text-stone-300'
-                }`}
-              >
-                全軍
-              </button>
-            </div>
+            <button
+              onClick={() => handleTriggerClassAction()}
+              disabled={!activeSupportsManualAction}
+              className={`py-2 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
+                activeSupportsManualAction
+                  ? 'bg-gradient-to-b from-amber-400 to-amber-600 border-yellow-200 text-black font-black shadow-md'
+                  : 'bg-stone-900 border-stone-800 text-stone-600'
+              }`}
+            >
+              <span className="text-[10px] font-black">
+                ⚡
+                {activeUnit?.card.unitClass === 'spear'
+                  ? '槍撃'
+                  : activeUnit?.card.unitClass === 'sword'
+                  ? '斬撃'
+                  : activeUnit?.card.unitClass === 'gun'
+                  ? '射撃'
+                  : '技'}
+              </span>
+              <span className="text-[7px] font-bold mt-0.5">
+                {activeUnit?.card.unitClass === 'spear'
+                  ? 'THRUST'
+                  : activeUnit?.card.unitClass === 'sword'
+                  ? 'SLASH'
+                  : activeUnit?.card.unitClass === 'gun'
+                  ? 'VOLLEY'
+                  : 'ACT'}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setGroupMode((g) => !g)}
+              className={`py-2 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
+                groupMode
+                  ? 'bg-amber-500 text-black border-amber-200 font-black'
+                  : 'bg-stone-900 border-stone-700 text-stone-300'
+              }`}
+            >
+              <span className="text-[10px] font-black">全軍</span>
+              <span className="text-[7px]">GROUP</span>
+            </button>
           </div>
         </section>
       </div>
