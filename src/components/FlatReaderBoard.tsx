@@ -285,8 +285,8 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
       {/* Midline */}
       <div className="pointer-events-none absolute top-1/2 inset-x-0 border-t border-dashed border-amber-400/20" />
 
-      {/* Player Castle Zone (Bottom 11% — Drag here to Retreat & Heal!) */}
-      <div className="pointer-events-none absolute bottom-0 inset-x-0 h-[11%] bg-sky-950/60 border-t-2 border-sky-400/50 flex items-center justify-between px-3 text-[10px] font-bold text-sky-200/90">
+      {/* Player Castle Zone (Bottom 18% — Drag here to Retreat & Heal!) */}
+      <div className="pointer-events-none absolute bottom-0 inset-x-0 h-[18%] bg-sky-950/60 border-t-2 border-sky-400/50 flex items-end justify-between px-3 pb-1 text-[10px] font-bold text-sky-200/90">
         <span>{labelBi('城内 (帰城回復)', 'CASTLE ZONE (HEAL)', lang)}</span>
         <span className="text-amber-300/80 hidden sm:inline">
           {labelBi('上へスライドで出城', 'SLIDE UP TO DEPLOY', lang)}
@@ -343,8 +343,11 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
         const effMight = getEffectiveMight(unit, battleState.elapsedSec);
         const hpPct = Math.max(0, Math.min(100, (unit.hp / unit.maxHp) * 100));
 
-        const cardX = isDead ? 0.14 + idx * 0.14 : unit.targetX;
-        const cardY = isDead ? 0.92 : isCastle ? 0.93 : unit.targetY;
+        const cardX = isDead ? 0.16 + idx * 0.17 : unit.targetX;
+        const rawCardY = isDead ? 0.87 : isCastle ? 0.87 : unit.targetY;
+        // Clamp visual Y inside [12%..87%] so cards at Enemy Gate or inside 城内 never clip off the board!
+        const visualY = Math.max(0.12, Math.min(0.87, rawCardY));
+        const visualX = Math.max(0.08, Math.min(0.92, cardX));
         const compactCards = playerUnits.length >= 6;
 
         return (
@@ -355,8 +358,8 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
             style={{
-              left: `${cardX * 100}%`,
-              top: `${cardY * 100}%`,
+              left: `${visualX * 100}%`,
+              top: `${visualY * 100}%`,
               borderColor: isLocked ? '#34d399' : isActive ? '#38bdf8' : faction.border,
               backgroundColor: isDead ? '#1c1917' : faction.bg,
               boxShadow: isLocked
