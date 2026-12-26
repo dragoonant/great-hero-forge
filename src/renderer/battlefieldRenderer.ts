@@ -1,4 +1,5 @@
 import { CLASS_META, FACTION_META, labelBi } from '../data/i18n';
+import { getMapById } from '../data/mapsAndCampaigns';
 import {
   getCasterUnit,
   getEffectiveMight,
@@ -103,6 +104,9 @@ export function renderBattlefield(
   drawJapaneseCastle(ctx, m, 'enemy', state.enemy.castleHp, lang, nowSec);
   drawJapaneseCastle(ctx, m, 'player', state.player.castleHp, lang, nowSec);
 
+  // 3.5 Terrain Zones (Rivers, Forests, Impassable Boulders/Cliffs!)
+  drawTerrains(ctx, m, state, nowSec);
+
   // 4. Active Caster Stratagem Range Preview
   drawStratagemRangePreview(ctx, m, state, nowSec);
 
@@ -137,6 +141,16 @@ export function renderBattlefield(
   // 11. Floating Bilingual Arcade Callouts (突撃 / 迎撃 / 城門攻城)
   drawCallouts(ctx, m, state, lang);
 
+  // 11.5 Low-Castle Warning Vignette Pulse (落城危機!)
+  if (state.phase === 'battle' && state.player.castleHp <= 25 && state.player.castleHp > 0) {
+    const pulse = 0.16 + 0.14 * Math.sin(nowSec * 7.5);
+    const vGrad = ctx.createRadialGradient(width / 2, height / 2, height * 0.25, width / 2, height / 2, width * 0.7);
+    vGrad.addColorStop(0, 'rgba(220, 38, 38, 0)');
+    vGrad.addColorStop(1, `rgba(220, 38, 38, ${pulse})`);
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
   ctx.restore();
 
   // 12. Countdown Banner (開戦!)
@@ -164,12 +178,11 @@ function drawBattlefieldGround(
   ctx.lineTo(bl.sx, bl.sy);
   ctx.closePath();
 
+  const mapDef = getMapById(state.mapId);
   const fieldGrad = ctx.createLinearGradient(0, tl.sy, 0, bl.sy);
-  fieldGrad.addColorStop(0, '#30231e');
-  fieldGrad.addColorStop(0.16, '#273828');
-  fieldGrad.addColorStop(0.48, '#2f432c');
-  fieldGrad.addColorStop(0.84, '#24352f');
-  fieldGrad.addColorStop(1, '#1a2433');
+  fieldGrad.addColorStop(0, mapDef.groundTint[0]);
+  fieldGrad.addColorStop(0.5, mapDef.groundTint[1]);
+  fieldGrad.addColorStop(1, mapDef.groundTint[2]);
   ctx.fillStyle = fieldGrad;
   ctx.fill();
 
@@ -279,6 +292,121 @@ function drawBattlefieldGround(
   ctx.lineTo(bl.sx, bl.sy);
   ctx.closePath();
   ctx.stroke();
+}
+
+function drawTerrains(
+  ctx: CanvasRenderingContext2D,
+  m: ViewportMetrics,
+  state: BattleState,
+  nowSec: number
+): void {
+  if (!state.terrains || state.terrains.length === 0) return;
+
+  for (const tz of state.terrains) {
+    const p = projectToScreen(tz.x, tz.y, m);
+    const rx = tz.rx * m.width * p.scale * 0.92;
+    const ry = tz.ry * (m.height - m.padTop - m.padBottom);
+
+    ctx.save();
+    if (tz.kind === 'river') {
+      // Shimmering river water + animated foam ripples
+      ctx.fillStyle = 'rgba(14, 116, 144, 0.56)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(p.sx, p.sy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+      ctx.lineWidth = 1.4;
+      for (let i = -2; i <= 2; i++) {
+        const waveX = p.sx + i * rx * 0.34 + Math.sin(nowSec * 2.5 + i) * 6;
+        const waveY = p.sy + Math.cos(nowSec * 2 + i * 1.4) * (ry * 0.28);
+        ctx.beginPath();
+        ctx.moveTo(waveX - 10, waveY);
+        ctx.quadraticCurveTo(waveX, waveY - 3, waveX + 10, waveY);
+        ctx.stroke();
+      }
+    } else if (tz.kind === 'forest') {
+      // Deep emerald woodland floor + stylized Japanese pine clusters (森)
+      ctx.fillStyle = 'rgba(20, 62, 36, 0.52)';
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.32)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(p.sx, p.sy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const treeOffsets = [
+        [-0.45, -0.2],
+        [0.42, -0.25],
+        [-0.2, 0.25],
+        [0.35, 0.28],
+        [0.0, -0.05],
+      ];
+      for (const [tx, ty] of treeOffsets) {
+        const x = p.sx + tx * rx;
+        const y = p.sy + ty * ry;
+        const tr = Math.max(8, rx * 0.26);
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.beginPath();
+        ctx.ellipse(x, y + tr * 0.4, tr * 0.9, tr * 0.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#14532d';
+        ctx.beginPath();
+        ctx.arc(x, y, tr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#166534';
+        ctx.beginPath();
+        ctx.arc(x - tr * 0.2, y - tr * 0.2, tr * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (tz.kind === 'rock') {
+      // Impassable craggy Sengoku stone cliff/boulder (岩)
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(p.sx + 3, p.sy + ry * 0.38, rx * 1.04, ry * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#57534e';
+      ctx.strokeStyle = '#a8a29e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p.sx - rx, p.sy + ry * 0.25);
+      ctx.lineTo(p.sx - rx * 0.6, p.sy - ry * 0.85);
+      ctx.lineTo(p.sx + rx * 0.15, p.sy - ry);
+      ctx.lineTo(p.sx + rx * 0.88, p.sy - ry * 0.45);
+      ctx.lineTo(p.sx + rx, p.sy + ry * 0.32);
+      ctx.lineTo(p.sx + rx * 0.25, p.sy + ry * 0.65);
+      ctx.lineTo(p.sx - rx * 0.65, p.sy + ry * 0.58);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Highlight facet
+      ctx.fillStyle = 'rgba(214, 211, 209, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(p.sx - rx * 0.55, p.sy - ry * 0.75);
+      ctx.lineTo(p.sx + rx * 0.12, p.sy - ry * 0.92);
+      ctx.lineTo(p.sx + rx * 0.25, p.sy - ry * 0.1);
+      ctx.lineTo(p.sx - rx * 0.35, p.sy + ry * 0.05);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    if (tz.labelJp) {
+      ctx.font = '800 10px "Noto Sans JP", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.strokeText(tz.labelJp, p.sx, p.sy);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillText(tz.labelJp, p.sx, p.sy);
+    }
+    ctx.restore();
+  }
 }
 
 function drawStratagemRangePreview(
@@ -700,7 +828,18 @@ function drawUnit(
 
   // Status Badges above Squad Banner
   const badgeY = p.sy - baseRadius * 1.62;
-  if (unit.siegeZone !== 'none' && unit.siegeProgress > 0) {
+  if (unit.retreatChannelTimer > 0.05) {
+    const rW = barW * 1.05;
+    const rX = p.sx - rW / 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.88)';
+    ctx.fillRect(rX, badgeY - 4, rW, 6);
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(rX, badgeY - 4, rW * Math.min(1, unit.retreatChannelTimer / 0.55), 6);
+    ctx.font = '900 9px sans-serif';
+    ctx.fillStyle = '#6ee7b7';
+    ctx.strokeText(labelBi('帰城中…', 'ROTATING…', lang), p.sx, badgeY - 10);
+    ctx.fillText(labelBi('帰城中…', 'ROTATING…', lang), p.sx, badgeY - 10);
+  } else if (unit.siegeZone !== 'none' && unit.siegeProgress > 0) {
     const sgW = barW * 1.15;
     const sgX = p.sx - sgW / 2;
     ctx.fillStyle = 'rgba(0,0,0,0.88)';

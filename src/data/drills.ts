@@ -274,6 +274,53 @@ export const DOJO_DRILLS: DrillDef[] = [
       },
     ],
   },
+  {
+    id: 'drill_7_castle_rotation',
+    number: 7,
+    titleJp: '上級①：城内ローテと短計 (城門防衛)',
+    titleEn: 'Advanced: Castle Rotation (城内ローテ) & Tankei (短計)',
+    subtitleEn: 'Master the #1 arcade defense technique: cycle wounded cards into 城内 even during melee, re-deploy fresh units, and fire Short Stratagems (短計)!',
+    playerDeckIds: ['ao_toshiie', 'ao_sunce', 'ao_ranmaru'],
+    enemyDeckIds: ['hi_saigo', 'hi_yukimura'],
+    playerStyle: 'castle',
+    playerArtifact: 'yohen_tenmoku',
+    startingCount: 55,
+    startingMorale: 5,
+    aiMode: 'skirmish_novice',
+    tips: [
+      {
+        jp: '自城際なら乱戦中でも下へ引くと「城内ローテ」で帰城回復できる！',
+        en: 'Near your own castle, drag wounded units down into 城内 even during melee (0.6s channel) while sending a healthy unit out to block the Gate!',
+      },
+      {
+        jp: '【短計 (T / 短計ボタン)】は士気1〜2で即座に撃てる切り札！',
+        en: 'Tap the orange 短計 (T) button for cheap 1–2 Morale tactical bursts (Repulse knockback, Feint anti-intercept, Firebomb)!',
+      },
+    ],
+    objectives: [
+      {
+        id: 'obj_tankei',
+        metric: 'cast_tankei',
+        labelJp: '短計 (T) を発動する',
+        labelEn: 'Activate 2 Short Stratagems (短計)',
+        target: 2,
+      },
+      {
+        id: 'obj_rotate',
+        metric: 'retreat_heal',
+        labelJp: '城内ローテで帰城回復する',
+        labelEn: 'Rotate 2 units into 城内 to heal',
+        target: 2,
+      },
+      {
+        id: 'obj_redeploy',
+        metric: 'deploy',
+        labelJp: '回復後に再出城する',
+        labelEn: 'Re-deploy 2 units from Castle',
+        target: 2,
+      },
+    ],
+  },
 ];
 
 export function getDrillById(id: string): DrillDef | undefined {

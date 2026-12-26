@@ -1,7 +1,9 @@
 import { validateDeck } from '../data/decks';
 import { getDrillById } from '../data/drills';
 import { FACTION_META } from '../data/i18n';
+import { getMapById } from '../data/mapsAndCampaigns';
 import { getArtifactById, getStyleById } from '../data/stylesAndArtifacts';
+import { getTankeiForCard } from '../data/tankeiAndRarity';
 import { getWarlordById } from '../data/warlords';
 import { getWarlordQuote } from '../data/warlordQuotes';
 import {
@@ -122,7 +124,9 @@ export function getEffectiveSpeedMult(unit: BattlefieldUnit): number {
   if (unit.isAmbushHidden) mult *= 0.58;
   if (unit.interceptSlowTimer > 0) mult *= 0.32;
   if (unit.isRunAndShoot) mult *= 1.18;
-  return clamp(mult, 0.25, 2.1);
+  if (unit.inRiver) mult *= 0.72;
+  if (unit.inForest && unit.card.unitClass === 'cavalry') mult *= 0.78;
+  return clamp(mult, 0.25, 2.2);
 }
 
 export function getEffectiveSiegeMult(unit: BattlefieldUnit): number {
@@ -207,6 +211,11 @@ function createTeamUnits(deck: DeckConfig, team: TeamSide, startInCastle = false
       spearThrustTimer: 0,
       spearThrustCooldown: 0,
       spearThrustAngle: team === 'player' ? -Math.PI / 2 : Math.PI / 2,
+      spearThrustHitUids: [],
+      tankeiCooldown: 0,
+      retreatChannelTimer: 0,
+      inForest: false,
+      inRiver: false,
       slashTimer: 0,
       slashCooldown: 0,
       slashAngle: team === 'player' ? -Math.PI / 2 : Math.PI / 2,
@@ -231,12 +240,15 @@ export interface CreateBattleOptions {
   enemyDeck: DeckConfig;
   playerStyle?: StyleId;
   enemyStyle?: StyleId;
+  mapId?: string;
+  chapterId?: string | null;
   drillId?: string | null;
   skipScout?: boolean;
 }
 
 export function createBattleState(options: CreateBattleOptions): BattleState {
   const drill = options.drillId ? getDrillById(options.drillId) : undefined;
+  const mapDef = getMapById(options.mapId);
   const playerValidation = validateDeck(options.playerDeck.cardIds);
   const enemyValidation = validateDeck(options.enemyDeck.cardIds);
 
@@ -303,6 +315,9 @@ export function createBattleState(options: CreateBattleOptions): BattleState {
     speedMultiplier: 1,
     player: playerTeam,
     enemy: enemyTeam,
+    mapId: mapDef.id,
+    terrains: drill ? [] : mapDef.terrains,
+    chapterId: options.chapterId ?? null,
     units: [...playerUnits, ...enemyUnits],
     fences: [],
     projectiles: [],
@@ -330,7 +345,14 @@ export function createBattleState(options: CreateBattleOptions): BattleState {
     drillDeployCount: 0,
     drillRetreatHealCount: 0,
     drillLockCount: 0,
+    drillTankeiCount: 0,
+    replayFrames: [],
+    replayMarkers: [],
+    replaySampleAccum: 0,
+    announcedCount10: false,
+    announcedCastleDanger: false,
     pendingSfx: [],
+    pendingVoices: [],
   };
 
   if (options.skipScout || drill) {
@@ -521,6 +543,140 @@ export function getCasterUnit(state: BattleState, team: TeamSide): BattlefieldUn
   return state.units.find((u) => u.uid === targetUid && u.team === team) ?? null;
 }
 
+export function pivotUnitFacing(
+  state: BattleState,
+  uid: string,
+  angle: number
+): void {
+  const unit = state.units.find((u) => u.uid === uid);
+  if (!unit || unit.zone !== 'field') return;
+  unit.facingAngle = angle;
+  if (unit.spearThrustTimer > 0) {
+    unit.spearThrustAngle = angle;
+  }
+}
+
+export function activateTankei(state: BattleState, team: TeamSide): boolean {
+  if (state.phase !== 'battle') return false;
+  const teamState = team === 'player' ? state.player : state.enemy;
+  const caster = getCasterUnit(state, team);
+  if (!caster || caster.zone !== 'field') return false;
+  if (caster.tankeiCooldown > 0) return false;
+
+  const tk = getTankeiForCard(caster.card.id, caster.card.unitClass);
+  if (teamState.morale < tk.moraleCost - 0.001) return false;
+
+  teamState.morale = Math.max(0, teamState.morale - tk.moraleCost);
+  teamState.moraleSpent += tk.moraleCost;
+  caster.tankeiCooldown = tk.cooldownSec;
+  caster.isAmbushHidden = false;
+  if (team === 'player') state.drillTankeiCount += 1;
+
+  state.pendingSfx.push('tankei');
+  state.screenShake = Math.max(state.screenShake, 0.28);
+
+  if (tk.kind === 'knockback') {
+    for (const e of state.units) {
+      if (e.team === team || e.zone !== 'field') continue;
+      const d = dist(caster.x, caster.y, e.x, e.y);
+      if (d <= 0.17) {
+        const ang = Math.atan2(e.y - caster.y, e.x - caster.x);
+        e.x = clamp(e.x + Math.cos(ang) * 0.09, FIELD_MIN_X, FIELD_MAX_X);
+        e.y = clamp(e.y + Math.sin(ang) * 0.09, 0.08, 0.92);
+        e.siegeProgress = Math.max(0, e.siegeProgress - 25);
+        e.chargeAura = false;
+        e.chargeDistance = 0;
+        applyDamage(state, caster, e, 10, 'tankei');
+      }
+    }
+    state.areaVfxs.push({
+      id: nextId('vfx'),
+      kind: 'charge_impact',
+      x: caster.x,
+      y: caster.y,
+      radius: 0.16,
+      color: '#38bdf8',
+      age: 0,
+      duration: 0.45,
+    });
+  } else if (tk.kind === 'speed_burst') {
+    addBuff(caster, {
+      id: nextId('tk'),
+      sourceNameJp: tk.nameJp,
+      sourceNameEn: tk.nameEn,
+      remainingSec: 4.2,
+      mightDelta: 1,
+      intelDelta: 0,
+      speedMult: 1.45,
+      siegeMult: 1,
+      spearLengthMult: 1,
+      slashRadiusMult: 1,
+      antiIntercept: false,
+      piercingShots: false,
+    });
+  } else if (tk.kind === 'might_flash') {
+    addBuff(caster, {
+      id: nextId('tk'),
+      sourceNameJp: tk.nameJp,
+      sourceNameEn: tk.nameEn,
+      remainingSec: 5.0,
+      mightDelta: 4,
+      intelDelta: 0,
+      speedMult: 1.1,
+      siegeMult: 1,
+      spearLengthMult: 1,
+      slashRadiusMult: 1.25,
+      antiIntercept: false,
+      piercingShots: false,
+    });
+  } else if (tk.kind === 'anti_intercept') {
+    addBuff(caster, {
+      id: nextId('tk'),
+      sourceNameJp: tk.nameJp,
+      sourceNameEn: tk.nameEn,
+      remainingSec: 4.5,
+      mightDelta: 1,
+      intelDelta: 0,
+      speedMult: 1.2,
+      siegeMult: 1,
+      spearLengthMult: 1,
+      slashRadiusMult: 1,
+      antiIntercept: true,
+      piercingShots: false,
+    });
+  } else if (tk.kind === 'mini_heal') {
+    healUnit(caster, caster.maxHp * 0.22);
+  } else if (tk.kind === 'fire_bomb') {
+    state.areaVfxs.push({
+      id: nextId('vfx'),
+      kind: 'damage_spell',
+      x: caster.x,
+      y: caster.y,
+      radius: 0.18,
+      color: '#f97316',
+      age: 0,
+      duration: 0.5,
+    });
+    for (const e of state.units) {
+      if (e.team === team || e.zone !== 'field') continue;
+      if (dist(caster.x, caster.y, e.x, e.y) <= 0.18) {
+        applyDamage(state, caster, e, 22, 'tankei');
+      }
+    }
+  }
+
+  pushCallout(
+    state,
+    `${tk.nameJp}!`,
+    `${tk.nameEn.toUpperCase()} (-${tk.moraleCost})`,
+    caster.x,
+    caster.y - 0.05,
+    '#fb923c',
+    'normal'
+  );
+  return true;
+}
+
 export function triggerSpearThrust(
   state: BattleState,
   uid: string,
@@ -557,6 +713,7 @@ export function triggerSpearThrust(
   unit.spearThrustAngle = angle;
   unit.spearThrustTimer = 0.55;
   unit.spearThrustCooldown = 2.0;
+  unit.spearThrustHitUids = [];
   unit.isAmbushHidden = false;
 
   const reach = getEffectiveSpearLength(unit) * 1.25;
@@ -577,14 +734,30 @@ export function triggerSpearThrust(
 
   state.pendingSfx.push('spear_thrust');
 
+  const landed = evaluateSpearThrustHits(state, unit);
+  if (!landed && unit.team === 'player') {
+    pushCallout(state, '槍撃!', 'SPEAR SWEEP', tipX, tipY, '#7dd3fc');
+  }
+
+  return true;
+}
+
+function evaluateSpearThrustHits(state: BattleState, unit: BattlefieldUnit): boolean {
+  const reach = getEffectiveSpearLength(unit) * 1.25;
+  const angle = unit.spearThrustAngle;
+  const tipX = unit.x + Math.cos(angle) * reach;
+  const tipY = unit.y + Math.sin(angle) * reach;
   let landed = false;
   const attMight = getEffectiveMight(unit, state.elapsedSec);
+
   for (const enemy of state.units) {
     if (enemy.team === unit.team || enemy.zone !== 'field' || enemy.isAmbushHidden) continue;
+    if (unit.spearThrustHitUids.includes(enemy.uid)) continue;
     const d = dist(unit.x, unit.y, enemy.x, enemy.y);
     if (d <= reach + 0.055) {
       const angleToEnemy = Math.atan2(enemy.y - unit.y, enemy.x - unit.x);
       if (angleDiff(angle, angleToEnemy) <= 0.85) {
+        unit.spearThrustHitUids.push(enemy.uid);
         const defMight = getEffectiveMight(enemy, state.elapsedSec);
         const dmg = Math.max(6, (10 + (attMight - defMight) * 1.6) * (0.9 + unit.card.cost * 0.12));
         applyDamage(state, unit, enemy, dmg, 'spear_thrust');
@@ -601,12 +774,8 @@ export function triggerSpearThrust(
     st.spearThrustsLanded += 1;
     teamState.styleGauge = Math.min(300, teamState.styleGauge + 10 + unit.card.cost * 5);
     pushCallout(state, '槍撃!', 'SPEAR THRUST!', tipX, tipY, '#38bdf8', 'major');
-  } else if (unit.team === 'player') {
-    // Immediate visual confirmation that flick registered even if enemy was out of range
-    pushCallout(state, '槍撃', 'THRUST (OUT OF RANGE)', tipX, tipY, '#94a3b8');
   }
-
-  return true;
+  return landed;
 }
 
 export function triggerSwordSlash(
@@ -763,6 +932,7 @@ export function activateStratagem(state: BattleState, team: TeamSide): boolean {
     faction: caster.card.faction,
     unitClass: caster.card.unitClass,
     emblemKanji: caster.card.emblemKanji,
+    artPath: `./art/warlords/${caster.card.id}.jpg`,
     actorNameJp: caster.card.nameJp,
     actorNameEn: caster.card.nameEn,
     titleJp: strat.nameJp,
@@ -775,6 +945,14 @@ export function activateStratagem(state: BattleState, team: TeamSide): boolean {
     age: 0,
     duration: 2.0,
   };
+  state.pendingVoices.push({ kind: 'quote', textJp: quote.jp, isEnemy: team === 'enemy' });
+  state.replayMarkers.push({
+    elapsedSec: state.elapsedSec,
+    count: getDisplayCount(state),
+    kind: 'stratagem',
+    label: `${caster.card.nameJp}: ${strat.nameJp}`,
+    color: fac.color,
+  });
 
   const casterIntel = getEffectiveIntel(caster, state.elapsedSec);
   const durationScale = 1 + (casterIntel - 6) * 0.05;
@@ -1011,6 +1189,7 @@ export function activateStyle(state: BattleState, team: TeamSide): boolean {
     kind: 'style',
     team,
     emblemKanji: nextTier === 1 ? '壱' : nextTier === 2 ? '弐' : '参',
+    artPath: './art/emblem_dragon.jpg',
     actorNameJp: styleDef.nameJp,
     actorNameEn: styleDef.nameEn,
     titleJp: tierDef.nameJp,
@@ -1023,6 +1202,14 @@ export function activateStyle(state: BattleState, team: TeamSide): boolean {
     age: 0,
     duration: 1.85,
   };
+  state.pendingVoices.push({ kind: 'announcer', textJp: `流派開放、${tierDef.nameJp}！` });
+  state.replayMarkers.push({
+    elapsedSec: state.elapsedSec,
+    count: getDisplayCount(state),
+    kind: 'style',
+    label: tierDef.nameJp,
+    color: styleDef.color,
+  });
 
   return true;
 }
@@ -1157,6 +1344,7 @@ export function activateArtifact(state: BattleState, team: TeamSide): boolean {
     kind: 'artifact',
     team,
     emblemKanji: '器',
+    artPath: `./art/artifacts/${art.id}.jpg`,
     actorNameJp: art.categoryJp,
     actorNameEn: art.categoryEn,
     titleJp: art.nameJp,
@@ -1169,6 +1357,14 @@ export function activateArtifact(state: BattleState, team: TeamSide): boolean {
     age: 0,
     duration: 1.95,
   };
+  state.pendingVoices.push({ kind: 'announcer', textJp: `戦器発動、${art.nameJp}！` });
+  state.replayMarkers.push({
+    elapsedSec: state.elapsedSec,
+    count: getDisplayCount(state),
+    kind: 'artifact',
+    label: art.nameJp,
+    color: art.color,
+  });
   return true;
 }
 
@@ -1191,9 +1387,12 @@ function applyDamage(
   if (defender.zone !== 'field') return;
   let dmg = amount;
 
-  // Charging cavalry takes 35% reduced ranged damage!
+  // Charging cavalry takes 35% reduced ranged damage; Forests grant 25% ranged cover!
   if (defender.chargeAura && (source === 'arrow' || source === 'bullet')) {
     dmg *= 0.65;
+  }
+  if (defender.inForest && (source === 'arrow' || source === 'bullet')) {
+    dmg *= 0.75;
   }
 
   defender.hp = Math.max(0, defender.hp - dmg);
@@ -1312,6 +1511,7 @@ export function stepBattleState(state: BattleState, rawDt: number): void {
     if (state.countdownTimer <= 0) {
       state.phase = 'battle';
       state.pendingSfx.push('gong_start');
+      state.pendingVoices.push({ kind: 'announcer', textJp: '開戦！' });
       pushCallout(state, '開戦!', 'BATTLE START!', 0.5, 0.45, '#fbbf24', 'major');
     }
     return;
@@ -1322,6 +1522,45 @@ export function stepBattleState(state: BattleState, rawDt: number): void {
   state.elapsedSec += dt;
   state.timeRemainingSec = Math.max(0, state.timeRemainingSec - dt);
   const currCount = getDisplayCount(state);
+
+  if (!state.announcedCount10 && currCount <= 10 && state.maxTimeSec > 30) {
+    state.announcedCount10 = true;
+    state.pendingVoices.push({ kind: 'announcer', textJp: '残り10カウント！' });
+    pushCallout(state, '残り10カウント!', '10 COUNTS LEFT!', 0.5, 0.42, '#f87171', 'major');
+  }
+  if (!state.announcedCastleDanger && state.player.castleHp <= 25 && state.player.castleHp > 0) {
+    state.announcedCastleDanger = true;
+    state.pendingSfx.push('castle_siren');
+    state.pendingVoices.push({ kind: 'announcer', textJp: '落城危機！自城を守れ！' });
+    pushCallout(state, '落城危機!', 'CASTLE CRITICAL!', 0.5, 0.82, '#ef4444', 'major');
+  }
+
+  // Record Replay snapshot at ~6Hz (lightweight & smooth playback!)
+  state.replaySampleAccum += dt;
+  if (state.replaySampleAccum >= 0.16 && state.replayFrames.length < 1800) {
+    state.replaySampleAccum = 0;
+    state.replayFrames.push({
+      elapsedSec: Math.round(state.elapsedSec * 10) / 10,
+      count: currCount,
+      playerCastleHp: state.player.castleHp,
+      enemyCastleHp: state.enemy.castleHp,
+      playerMorale: Math.round(state.player.morale * 10) / 10,
+      units: state.units.map((u) => ({
+        uid: u.uid,
+        cardId: u.card.id,
+        team: u.team,
+        zone: u.zone,
+        x: Math.round(u.x * 1000) / 1000,
+        y: Math.round(u.y * 1000) / 1000,
+        facingAngle: Math.round(u.facingAngle * 100) / 100,
+        hpRatio: Math.max(0, Math.min(1, u.hp / u.maxHp)),
+        chargeAura: u.chargeAura,
+        spearActive: u.spearActive,
+        inMelee: u.inMelee,
+        siegeProgress: u.siegeProgress,
+      })),
+    });
+  }
 
   // Record castle history every 3 counts
   if (currCount !== prevCount && (currCount % 3 === 0 || currCount === 0)) {
@@ -1393,8 +1632,15 @@ function tickUnitLifecycleAndMovement(
   if (unit.hitFlashTimer > 0) unit.hitFlashTimer = Math.max(0, unit.hitFlashTimer - dt);
   if (unit.chargeCooldown > 0) unit.chargeCooldown = Math.max(0, unit.chargeCooldown - dt);
   if (unit.interceptSlowTimer > 0) unit.interceptSlowTimer = Math.max(0, unit.interceptSlowTimer - dt);
-  if (unit.spearThrustTimer > 0) unit.spearThrustTimer = Math.max(0, unit.spearThrustTimer - dt);
+  if (unit.spearThrustTimer > 0) {
+    unit.spearThrustTimer = Math.max(0, unit.spearThrustTimer - dt);
+    // Live sweeping Spear Thrust hitbox throughout the full 0.55s thrust window!
+    if (unit.zone === 'field' && !unit.inMelee) {
+      evaluateSpearThrustHits(state, unit);
+    }
+  }
   if (unit.spearThrustCooldown > 0) unit.spearThrustCooldown = Math.max(0, unit.spearThrustCooldown - dt);
+  if (unit.tankeiCooldown > 0) unit.tankeiCooldown = Math.max(0, unit.tankeiCooldown - dt);
   if (unit.slashTimer > 0) unit.slashTimer = Math.max(0, unit.slashTimer - dt);
   if (unit.slashCooldown > 0) unit.slashCooldown = Math.max(0, unit.slashCooldown - dt);
 
@@ -1434,12 +1680,18 @@ function tickUnitLifecycleAndMovement(
     return;
   }
 
-  // Deploying animation
+  // Deploying animation + Deploy Clash Nudge (出城乱戦)
   if (unit.zone === 'deploying') {
     unit.deployTimer -= dt;
     if (unit.deployTimer <= 0) {
       unit.zone = 'field';
       unit.spearActive = unit.card.unitClass === 'spear';
+      // Authentic arcade Castle Rotation trick: deploying onto a sieging enemy nudges their siege gauge!
+      for (const e of state.units) {
+        if (e.team !== unit.team && e.zone === 'field' && e.siegeZone !== 'none' && dist(unit.x, unit.y, e.x, e.y) < 0.11) {
+          e.siegeProgress = Math.max(0, e.siegeProgress - 16);
+        }
+      }
     }
     return;
   }
@@ -1447,6 +1699,17 @@ function tickUnitLifecycleAndMovement(
   // Spirit (気合) passive red-HP recovery
   if (unit.card.traits.includes('spirit') && unit.hp < unit.recoverableHp) {
     unit.hp = Math.min(unit.recoverableHp, unit.hp + unit.maxHp * 0.04 * dt);
+  }
+
+  // Check current Terrain Zones (Forest 森 / River 川)
+  unit.inForest = false;
+  unit.inRiver = false;
+  for (const tz of state.terrains) {
+    const normD = Math.hypot((unit.x - tz.x) / tz.rx, (unit.y - tz.y) / tz.ry);
+    if (normD <= 1.0) {
+      if (tz.kind === 'forest') unit.inForest = true;
+      if (tz.kind === 'river') unit.inRiver = true;
+    }
   }
 
   // Movement on field
@@ -1462,6 +1725,24 @@ function tickUnitLifecycleAndMovement(
     const step = Math.min(d, speed * dt);
     let nx = unit.x + (dx / d) * step;
     let ny = unit.y + (dy / d) * step;
+
+    // Rock / Cliff Terrain obstacle deflection (岩)
+    for (const tz of state.terrains) {
+      if (tz.kind !== 'rock') continue;
+      const rx = tz.rx + 0.025;
+      const ry = tz.ry + 0.025;
+      const relX = (nx - tz.x) / rx;
+      const relY = (ny - tz.y) / ry;
+      const rDist = Math.hypot(relX, relY);
+      if (rDist < 1.0 && rDist > 0.0001) {
+        nx = tz.x + (relX / rDist) * rx;
+        ny = tz.y + (relY / rDist) * ry;
+        // Rocks break Cavalry straight-line charges
+        if (unit.card.unitClass === 'cavalry') {
+          unit.chargeDistance = Math.max(0, unit.chargeDistance - dt * 0.45);
+        }
+      }
+    }
 
     // Fence collision check against enemy fences
     let blockedByFence: FenceObstacle | null = null;
@@ -1495,29 +1776,44 @@ function tickUnitLifecycleAndMovement(
   // Remove destroyed fences
   state.fences = state.fences.filter((f) => f.hp > 0);
 
-  // Check Retreat into Own Castle (帰城)
-  const enteredOwnCastle =
+  // Check Retreat into Own Castle (帰城 / 城内ローテ — now works even in melee at castle edge via 0.55s channel!)
+  const wantsCastle =
     unit.team === 'player'
-      ? unit.targetY >= 0.91 && unit.y >= 0.895
-      : unit.targetY <= 0.09 && unit.y <= 0.105;
-  if (enteredOwnCastle && !unit.inMelee) {
-    unit.zone = 'castle';
-    unit.y = unit.team === 'player' ? 0.95 : 0.05;
-    unit.chargeAura = false;
-    unit.chargeDistance = 0;
-    unit.siegeZone = 'none';
-    unit.siegeProgress = 0;
-    if (unit.team === 'player') {
-      state.drillRetreatHealCount += 1;
-      pushCallout(state, '帰城回復', 'CASTLE HEAL', unit.x, 0.87, '#34d399');
+      ? unit.targetY >= 0.91 && unit.y >= 0.855
+      : unit.targetY <= 0.09 && unit.y <= 0.145;
+  if (wantsCastle) {
+    const instantRetreat =
+      !unit.inMelee && (unit.team === 'player' ? unit.y >= 0.895 : unit.y <= 0.105);
+    if (instantRetreat) {
+      unit.retreatChannelTimer = 0.6;
+    } else {
+      unit.retreatChannelTimer += dt;
     }
-    return;
+    if (unit.retreatChannelTimer >= 0.55) {
+      unit.retreatChannelTimer = 0;
+      unit.zone = 'castle';
+      unit.inMelee = false;
+      unit.meleeEnemyIds = [];
+      unit.y = unit.team === 'player' ? 0.95 : 0.05;
+      unit.chargeAura = false;
+      unit.chargeDistance = 0;
+      unit.siegeZone = 'none';
+      unit.siegeProgress = 0;
+      if (unit.team === 'player') {
+        state.drillRetreatHealCount += 1;
+        pushCallout(state, '城内ローテ!', 'CASTLE ROTATE HEAL', unit.x, 0.87, '#34d399');
+      }
+      return;
+    }
+  } else {
+    unit.retreatChannelTimer = Math.max(0, unit.retreatChannelTimer - dt * 2);
   }
 
-  // Cavalry Charge Aura accumulation (突撃)
+  // Cavalry Charge Aura accumulation (突撃 — slowed by Forest & River terrain!)
   if (unit.card.unitClass === 'cavalry') {
     if (!unit.inMelee && unit.interceptSlowTimer <= 0 && unit.chargeCooldown <= 0 && movedDist > 0.0008) {
-      unit.chargeDistance += movedDist;
+      const terrainChargeMult = unit.inForest ? 0.35 : unit.inRiver ? 0.5 : 1.0;
+      unit.chargeDistance += movedDist * terrainChargeMult;
       if (!unit.chargeAura && unit.chargeDistance >= 0.155) {
         unit.chargeAura = true;
         if (unit.team === 'player') state.pendingSfx.push('charge_ready');
@@ -1602,6 +1898,14 @@ function resolveInteractionsAndCombat(state: BattleState, dt: number): void {
           teamState.styleGauge = Math.min(300, teamState.styleGauge + 18 + spear.card.cost * 6);
 
           state.pendingSfx.push('intercept');
+          state.pendingVoices.push({ kind: 'announcer', textJp: '迎撃！' });
+          state.replayMarkers.push({
+            elapsedSec: state.elapsedSec,
+            count: getDisplayCount(state),
+            kind: 'intercept',
+            label: `${spear.card.nameJp} 迎撃!`,
+            color: '#facc15',
+          });
           state.screenShake = Math.max(state.screenShake, 0.72);
           state.areaVfxs.push({
             id: nextId('vfx'),
@@ -1980,6 +2284,17 @@ function resolveCastleSieges(state: BattleState, dt: number): void {
       enemyTeam.styleGauge = Math.min(300, enemyTeam.styleGauge + 26);
 
       state.pendingSfx.push('siege_hit');
+      state.pendingVoices.push({
+        kind: 'announcer',
+        textJp: u.siegeZone === 'gate' ? '城門攻城！' : '攻城成功！',
+      });
+      state.replayMarkers.push({
+        elapsedSec: state.elapsedSec,
+        count: getDisplayCount(state),
+        kind: 'siege',
+        label: `${u.card.nameJp} -${siegeDamage.toFixed(1)}%`,
+        color: u.team === 'player' ? '#fbbf24' : '#ef4444',
+      });
       state.screenShake = Math.max(state.screenShake, u.siegeZone === 'gate' ? 0.92 : 0.52);
       state.areaVfxs.push({
         id: nextId('siege'),
@@ -2071,6 +2386,9 @@ function updateDrillProgress(state: BattleState): void {
       case 'activate_artifact':
         obj.current = state.stats.artifactActivated ? 1 : 0;
         break;
+      case 'cast_tankei':
+        obj.current = state.drillTankeiCount;
+        break;
       case 'win_skirmish':
         obj.current = state.winner === 'player' ? 1 : 0;
         break;
@@ -2101,12 +2419,14 @@ function checkVictory(state: BattleState): void {
     state.winReasonJp = '落城勝利！';
     state.winReasonEn = 'ENEMY CASTLE DESTROYED!';
     state.pendingSfx.push('gong_end');
+    state.pendingVoices.push({ kind: 'announcer', textJp: '落城！貴軍の勝利！' });
   } else if (state.player.castleHp <= 0) {
     state.phase = 'finished';
     state.winner = 'enemy';
     state.winReasonJp = '落城敗北…';
     state.winReasonEn = 'YOUR CASTLE FELL';
     state.pendingSfx.push('gong_end');
+    state.pendingVoices.push({ kind: 'announcer', textJp: '落城…敗北です' });
   } else if (state.timeRemainingSec <= 0) {
     state.phase = 'finished';
     state.pendingSfx.push('gong_end');
@@ -2114,10 +2434,12 @@ function checkVictory(state: BattleState): void {
       state.winner = 'player';
       state.winReasonJp = '判定勝利！';
       state.winReasonEn = 'VICTORY BY CASTLE GAUGE!';
+      state.pendingVoices.push({ kind: 'announcer', textJp: '試合終了！勝利！' });
     } else if (state.enemy.castleHp > state.player.castleHp) {
       state.winner = 'enemy';
       state.winReasonJp = '判定敗北…';
       state.winReasonEn = 'DEFEAT BY CASTLE GAUGE';
+      state.pendingVoices.push({ kind: 'announcer', textJp: '試合終了…敗北' });
     } else {
       state.winner = 'draw';
       state.winReasonJp = '引き分け';

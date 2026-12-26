@@ -5,8 +5,11 @@ import {
   Cpu,
   GraduationCap,
   Layers,
+  MapPin,
   Play,
+  ScrollText,
   Smartphone,
+  Sparkles,
   Swords,
   Volume2,
   VolumeX,
@@ -15,22 +18,31 @@ import {
 import { AI_PRESET_DECKS, PRESET_DECKS, validateDeck } from '../data/decks';
 import { DOJO_DRILLS } from '../data/drills';
 import { CLASS_META, FACTION_META, labelBi } from '../data/i18n';
+import { BATTLEFIELD_MAPS } from '../data/mapsAndCampaigns';
+import { getWarlordRarity, RARITY_META } from '../data/tankeiAndRarity';
 import { getWarlordById } from '../data/warlords';
 import { AIDifficulty, DeckConfig, LanguageMode } from '../types/game';
 
 interface HomeLobbyScreenProps {
   playerDeck: DeckConfig;
   difficulty: AIDifficulty;
+  selectedMapId: string;
   lang: LanguageMode;
   muted: boolean;
   coachEnabled: boolean;
+  enBalance: number;
+  unlockedCount: number;
   completedDrills: string[];
+  clearedChaptersCount: number;
   onSelectDeck: (deck: DeckConfig) => void;
   onSelectDifficulty: (d: AIDifficulty) => void;
+  onSelectMap: (mapId: string) => void;
   onSetLang: (l: LanguageMode) => void;
   onToggleMute: () => void;
   onToggleCoach: () => void;
   onOpenDeckBuilder: () => void;
+  onOpenGunyuuden: () => void;
+  onOpenTansaku: () => void;
   onStartBattle: (enemyDeck: DeckConfig) => void;
   onStartDrill: (drillId: string) => void;
 }
@@ -51,16 +63,23 @@ const DIFFICULTIES: Array<{
 export const HomeLobbyScreen: React.FC<HomeLobbyScreenProps> = ({
   playerDeck,
   difficulty,
+  selectedMapId,
   lang,
   muted,
   coachEnabled,
+  enBalance,
+  unlockedCount,
   completedDrills,
+  clearedChaptersCount,
   onSelectDeck,
   onSelectDifficulty,
+  onSelectMap,
   onSetLang,
   onToggleMute,
   onToggleCoach,
   onOpenDeckBuilder,
+  onOpenGunyuuden,
+  onOpenTansaku,
   onStartBattle,
   onStartDrill,
 }) => {
@@ -90,7 +109,7 @@ export const HomeLobbyScreen: React.FC<HomeLobbyScreenProps> = ({
               英傑大戦 <span className="font-sans text-xs sm:text-sm font-bold text-amber-400/90 ml-1">WEB ARCADE TRAINER</span>
             </h1>
             <p className="text-[11px] text-stone-400 mt-0.5">
-              1:1 Arcade Practice Replica • Desktop, iPhone Duo &amp; Mobile • <span className="text-amber-300 font-bold">v2.0 ARCADE VISUALS</span>
+              1:1 Arcade Practice Replica • Desktop, iPhone Duo &amp; Mobile • <span className="text-amber-300 font-bold">v3.0 FULL ARCADE EDITION</span>
             </p>
           </div>
         </div>
@@ -183,6 +202,30 @@ export const HomeLobbyScreen: React.FC<HomeLobbyScreenProps> = ({
                 </div>
               </div>
 
+              {/* Map / Terrain Selector */}
+              <div className="mb-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1.5 flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+                  {labelBi('戦場・地形マップ', 'Battlefield Terrain Map', lang)}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {BATTLEFIELD_MAPS.map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => onSelectMap(m.id)}
+                      title={m.descriptionEn}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                        selectedMapId === m.id
+                          ? 'bg-emerald-600/35 border-emerald-400 text-emerald-200'
+                          : 'bg-black/40 border-stone-800 text-stone-400 hover:border-stone-600'
+                      }`}
+                    >
+                      {lang === 'en' ? m.nameEn.split(' (')[0] : m.nameJp}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Enemy Deck Selector */}
               <div className="mb-2">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1.5">
@@ -256,21 +299,33 @@ export const HomeLobbyScreen: React.FC<HomeLobbyScreenProps> = ({
                 </span>
               </div>
 
-              {/* Miniature Deck Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-1.5">
+              {/* Full-Art Miniature Deck Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2">
                 {playerDeck.cardIds.map((cid) => {
                   const w = getWarlordById(cid);
                   const f = FACTION_META[w.faction];
+                  const rarity = getWarlordRarity(cid);
+                  const rMeta = RARITY_META[rarity];
                   return (
                     <div
                       key={cid}
                       style={{ backgroundColor: f.bg, borderColor: f.border }}
-                      className="rounded-lg border p-2 flex items-center gap-2"
+                      className="rounded-xl border overflow-hidden flex items-center gap-2 pr-2"
                     >
-                      <span className="font-serif font-black text-lg text-amber-200 w-6 text-center">
-                        {w.emblemKanji}
-                      </span>
-                      <div className="min-w-0 leading-tight">
+                      <div className="relative w-12 h-12 shrink-0 bg-black">
+                        <img
+                          src={`./art/warlords/${cid}.jpg`}
+                          alt={w.nameEn}
+                          className="w-full h-full object-cover object-top"
+                        />
+                        <span
+                          className="absolute bottom-0.5 left-0.5 px-1 rounded text-[7px] font-black"
+                          style={{ backgroundColor: rMeta.badgeBg, color: rMeta.badgeText }}
+                        >
+                          {rarity}
+                        </span>
+                      </div>
+                      <div className="min-w-0 leading-tight py-1">
                         <div className="text-xs font-bold text-white truncate">
                           {lang === 'en' ? w.nameEn : w.nameJp}
                         </div>
@@ -308,7 +363,61 @@ export const HomeLobbyScreen: React.FC<HomeLobbyScreenProps> = ({
           </div>
         </div>
 
-        {/* Arcade Dojo: 6 Guided Interactive Drills */}
+        {/* Arcade Modes Banner: Gunyuuden Campaign (群雄伝) + Tansaku Card Exploration (探索) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <button
+            onClick={onOpenGunyuuden}
+            className="group relative overflow-hidden rounded-2xl border-2 border-amber-500/40 hover:border-amber-400 bg-gradient-to-r from-[#1f1526] via-[#1a1321] to-[#121622] p-4 sm:p-5 text-left shadow-xl transition"
+          >
+            <img
+              src="./art/bg_ukiyoe.jpg"
+              alt=""
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-20 group-hover:opacity-30 transition"
+            />
+            <div className="relative flex items-center justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-300">
+                  <ScrollText className="w-3.5 h-3.5" />
+                  <span>SINGLE-PLAYER STORY MODE • {clearedChaptersCount}/5 CLEARED</span>
+                </div>
+                <h2 className="font-serif font-black text-xl sm:text-2xl text-white mt-0.5">
+                  {labelBi('群雄伝 — 歴史合戦', 'Gunyuuden Story Campaign', lang)}
+                </h2>
+                <p className="text-xs text-stone-300 mt-1">
+                  Battle through Okehazama, Kawanakajima, Ikedaya, Red Cliffs &amp; Sekigahara across custom terrain maps!
+                </p>
+              </div>
+              <Play className="w-8 h-8 text-amber-400 shrink-0 group-hover:scale-110 transition" />
+            </div>
+          </button>
+
+          <button
+            onClick={onOpenTansaku}
+            className="group relative overflow-hidden rounded-2xl border-2 border-purple-500/40 hover:border-purple-400 bg-gradient-to-r from-[#19142b] via-[#171224] to-[#1d1424] p-4 sm:p-5 text-left shadow-xl transition"
+          >
+            <div className="relative flex items-center justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-purple-300">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{enBalance} 縁 (EN) • {unlockedCount}/36 COLLECTED</span>
+                </div>
+                <h2 className="font-serif font-black text-xl sm:text-2xl text-white mt-0.5">
+                  {labelBi('探索 & 縁ショップ', 'Card Exploration & En Shop', lang)}
+                </h2>
+                <p className="text-xs text-stone-300 mt-1">
+                  Draw &amp; print foil N/R/SR/ER warlord cards with earned 縁, or toggle Free Play for all 36 cards!
+                </p>
+              </div>
+              <img
+                src="./art/emblem_dragon.jpg"
+                alt="Exploration"
+                className="w-14 h-14 rounded-xl object-cover border border-amber-400/50 shrink-0 shadow-lg group-hover:scale-105 transition"
+              />
+            </div>
+          </button>
+        </div>
+
+        {/* Arcade Dojo: 7 Guided Interactive Drills */}
         <section className="rounded-2xl border border-emerald-500/30 bg-gradient-to-b from-[#111a18] to-[#0f1117] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>

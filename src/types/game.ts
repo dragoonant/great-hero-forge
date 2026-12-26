@@ -1,3 +1,5 @@
+import { TerrainZone } from '../data/mapsAndCampaigns';
+
 export type FactionId = 'ao' | 'hi' | 'heki' | 'gen' | 'shi' | 'ko';
 
 export type UnitClass = 'cavalry' | 'spear' | 'sword' | 'archer' | 'gun';
@@ -172,11 +174,18 @@ export interface BattlefieldUnit {
   chargeCooldown: number;
   interceptSlowTimer: number;
 
-  // Spearman Aura & Thrust (槍撃)
+  // Spearman Aura & Thrust (槍撃 — live sweeping hitbox!)
   spearActive: boolean;
   spearThrustTimer: number;
   spearThrustCooldown: number;
   spearThrustAngle: number;
+  spearThrustHitUids: string[];
+
+  // Short Stratagem (短計) & Castle Rotation (城内ローテ) & Terrain state
+  tankeiCooldown: number;
+  retreatChannelTimer: number;
+  inForest: boolean;
+  inRiver: boolean;
 
   // Swordsman Slash (斬撃)
   slashTimer: number;
@@ -343,6 +352,7 @@ export interface DrillDef {
       | 'siege_hit'
       | 'activate_style'
       | 'activate_artifact'
+      | 'cast_tankei'
       | 'win_skirmish';
     labelJp: string;
     labelEn: string;
@@ -357,6 +367,7 @@ export interface CutInEvent {
   faction?: FactionId;
   unitClass?: UnitClass;
   emblemKanji: string;
+  artPath?: string;
   actorNameJp: string;
   actorNameEn: string;
   titleJp: string;
@@ -370,6 +381,42 @@ export interface CutInEvent {
   duration: number;
 }
 
+export interface ReplayUnitSnap {
+  uid: string;
+  cardId: string;
+  team: TeamSide;
+  zone: UnitZone;
+  x: number;
+  y: number;
+  facingAngle: number;
+  hpRatio: number;
+  chargeAura: boolean;
+  spearActive: boolean;
+  inMelee: boolean;
+  siegeProgress: number;
+}
+
+export interface ReplayFrame {
+  elapsedSec: number;
+  count: number;
+  playerCastleHp: number;
+  enemyCastleHp: number;
+  playerMorale: number;
+  units: ReplayUnitSnap[];
+}
+
+export interface ReplayMarker {
+  elapsedSec: number;
+  count: number;
+  kind: 'stratagem' | 'intercept' | 'siege' | 'style' | 'artifact';
+  label: string;
+  color: string;
+}
+
+export type VoiceEvent =
+  | { kind: 'announcer'; textJp: string }
+  | { kind: 'quote'; textJp: string; isEnemy?: boolean };
+
 export interface BattleState {
   phase: MatchPhase;
   scoutTimer: number; // 15s pre-battle
@@ -382,6 +429,10 @@ export interface BattleState {
 
   player: TeamRuntimeState;
   enemy: TeamRuntimeState;
+
+  mapId: string;
+  terrains: TerrainZone[];
+  chapterId: string | null;
 
   units: BattlefieldUnit[];
   fences: FenceObstacle[];
@@ -406,9 +457,18 @@ export interface BattleState {
   drillDeployCount: number;
   drillRetreatHealCount: number;
   drillLockCount: number;
+  drillTankeiCount: number;
 
-  // Pending SFX events consumed by audio manager each tick
+  // Replay recording
+  replayFrames: ReplayFrame[];
+  replayMarkers: ReplayMarker[];
+  replaySampleAccum: number;
+  announcedCount10: boolean;
+  announcedCastleDanger: boolean;
+
+  // Pending SFX & Japanese Voice events consumed each tick
   pendingSfx: SfxEvent[];
+  pendingVoices: VoiceEvent[];
 }
 
 export type SfxEvent =
@@ -427,4 +487,6 @@ export type SfxEvent =
   | 'siege_hit'
   | 'unit_defeat'
   | 'ambush'
+  | 'tankei'
+  | 'castle_siren'
   | 'button_click';

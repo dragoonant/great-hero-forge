@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Check, Plus, Shield, Sparkles, Swords, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Lock, Plus, Shield, Sparkles, Trash2 } from 'lucide-react';
 import { MAX_DECK_CARDS, MAX_DECK_COST, PRESET_DECKS, validateDeck } from '../data/decks';
 import { CLASS_META, FACTION_META, labelBi, TRAIT_META } from '../data/i18n';
 import { ARTIFACTS, STYLES } from '../data/stylesAndArtifacts';
+import { getTankeiForCard, getWarlordRarity, RARITY_META } from '../data/tankeiAndRarity';
 import { WARLORDS } from '../data/warlords';
 import { DeckConfig, FactionId, LanguageMode, StyleId, UnitClass, WarlordCard } from '../types/game';
 
 interface DeckBuilderScreenProps {
   currentDeck: DeckConfig;
   lang: LanguageMode;
+  unlockedIds: string[];
+  freePlayUnlockAll: boolean;
   onSaveDeck: (deck: DeckConfig) => void;
   onBack: () => void;
 }
@@ -19,6 +22,8 @@ const CLASSES: UnitClass[] = ['cavalry', 'spear', 'sword', 'archer', 'gun'];
 export const DeckBuilderScreen: React.FC<DeckBuilderScreenProps> = ({
   currentDeck,
   lang,
+  unlockedIds,
+  freePlayUnlockAll,
   onSaveDeck,
   onBack,
 }) => {
@@ -42,9 +47,11 @@ export const DeckBuilderScreen: React.FC<DeckBuilderScreenProps> = ({
 
   const toggleCard = (card: WarlordCard) => {
     setInspected(card);
+    const isLocked = !freePlayUnlockAll && !unlockedIds.includes(card.id);
     if (cardIds.includes(card.id)) {
       setCardIds(cardIds.filter((id) => id !== card.id));
     } else {
+      if (isLocked) return;
       if (cardIds.length >= MAX_DECK_CARDS) return;
       if (validation.totalCost + card.cost > MAX_DECK_COST + 0.001) return;
       setCardIds([...cardIds, card.id]);
@@ -216,17 +223,24 @@ export const DeckBuilderScreen: React.FC<DeckBuilderScreenProps> = ({
                 <Sparkles className="w-3.5 h-3.5 text-sky-400" />
                 {labelBi('戦器選択', 'Battle Art (Senki)', lang)}
               </div>
-              <select
-                value={artifactId}
-                onChange={(e) => setArtifactId(e.target.value)}
-                className="w-full rounded-lg bg-[#1a1724] border border-stone-700 px-2.5 py-1.5 text-xs font-semibold text-stone-100"
-              >
-                {ARTIFACTS.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.nameJp} — {a.nameEn}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <img
+                  src={`./art/artifacts/${artifactId}.jpg`}
+                  alt="Battle Art"
+                  className="w-10 h-10 rounded-lg object-cover border border-amber-400/50 shrink-0"
+                />
+                <select
+                  value={artifactId}
+                  onChange={(e) => setArtifactId(e.target.value)}
+                  className="w-full rounded-lg bg-[#1a1724] border border-stone-700 px-2.5 py-1.5 text-xs font-semibold text-stone-100"
+                >
+                  {ARTIFACTS.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.nameJp} — {a.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <p className="text-[10px] text-stone-400 mt-1">
                 {ARTIFACTS.find((a) => a.id === artifactId)?.descriptionEn}
               </p>
@@ -366,8 +380,12 @@ export const DeckBuilderScreen: React.FC<DeckBuilderScreenProps> = ({
           <div className="flex-1 arcade-scroll grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 pb-6 content-start">
             {filteredCards.map((card) => {
               const inDeck = cardIds.includes(card.id);
+              const isLocked = !freePlayUnlockAll && !unlockedIds.includes(card.id);
               const tooExpensive = !inDeck && validation.totalCost + card.cost > MAX_DECK_COST + 0.001;
               const f = FACTION_META[card.faction];
+              const rarity = getWarlordRarity(card.id);
+              const rMeta = RARITY_META[rarity];
+              const tankei = getTankeiForCard(card.id, card.unitClass);
               return (
                 <div
                   key={card.id}
@@ -376,83 +394,98 @@ export const DeckBuilderScreen: React.FC<DeckBuilderScreenProps> = ({
                   style={{
                     borderColor: inDeck ? '#fbbf24' : f.border,
                     background: `linear-gradient(155deg, ${f.bg} 0%, #121018 100%)`,
+                    boxShadow: inDeck ? '0 0 16px rgba(251,191,36,0.35)' : rMeta.foilGlow,
                   }}
-                  className={`relative rounded-xl border-2 p-2.5 cursor-pointer transition flex flex-col justify-between ${
+                  className={`relative rounded-xl border-2 overflow-hidden cursor-pointer transition flex flex-col justify-between ${
                     inDeck
-                      ? 'ring-2 ring-amber-400/70 shadow-lg shadow-amber-500/15'
-                      : tooExpensive
+                      ? 'ring-2 ring-amber-400/70'
+                      : isLocked || tooExpensive
                       ? 'opacity-45 hover:opacity-70'
                       : 'hover:brightness-115'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-1">
-                    <div className="flex items-center gap-1.5">
+                  {/* Full-Art Warlord Portrait Header */}
+                  <div className="relative h-24 sm:h-28 w-full overflow-hidden bg-black">
+                    <img
+                      src={`./art/warlords/${card.id}.jpg`}
+                      alt={card.nameEn}
+                      className={`w-full h-full object-cover object-top ${isLocked ? 'grayscale' : ''}`}
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#121018] via-transparent to-black/45" />
+                    <div className="absolute top-1.5 left-1.5 flex items-center gap-1">
                       <span
-                        className="w-7 h-7 rounded-lg flex items-center justify-center font-serif font-black text-base text-amber-100 border"
-                        style={{ borderColor: f.color, backgroundColor: 'rgba(0,0,0,0.45)' }}
+                        className="px-1.5 py-0.5 rounded text-[9px] font-black shadow"
+                        style={{ backgroundColor: rMeta.badgeBg, color: rMeta.badgeText }}
                       >
-                        {card.emblemKanji}
+                        {rarity}
                       </span>
-                      <div className="leading-tight">
-                        <div className="font-bold text-xs sm:text-sm text-white">
+                      <span className="px-1.5 py-0.5 rounded bg-black/75 text-stone-100 text-[9px] font-bold">
+                        {CLASS_META[card.unitClass].jp}
+                      </span>
+                    </div>
+                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-amber-300 text-[11px] font-black border border-amber-400/40">
+                      {card.cost.toFixed(1)}
+                    </span>
+                    <div className="absolute bottom-1 left-2 right-2 flex items-end justify-between">
+                      <div className="leading-tight min-w-0">
+                        <div className="font-serif font-black text-sm text-white drop-shadow truncate">
                           {lang === 'en' ? card.nameEn : card.nameJp}
                         </div>
-                        <div className="text-[10px] text-stone-300">
+                        <div className="text-[10px] text-amber-200/90 truncate">
                           {lang === 'bilingual' ? card.nameEn : card.eraEn}
                         </div>
                       </div>
-                    </div>
-                    <span className="px-1.5 py-0.5 rounded bg-black/65 text-amber-300 text-[11px] font-black">
-                      {card.cost.toFixed(1)}
-                    </span>
-                  </div>
-
-                  {/* Stats Row */}
-                  <div className="mt-2 flex items-center justify-between text-[11px] font-bold bg-black/35 rounded-lg px-2 py-1">
-                    <span className="text-stone-200">
-                      {CLASS_META[card.unitClass].jp} {CLASS_META[card.unitClass].en}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="text-amber-300">武{card.might}</span>
-                      <span className="text-sky-300">知{card.intel}</span>
-                    </span>
-                  </div>
-
-                  {/* Traits */}
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {card.traits.map((t) => (
-                      <span
-                        key={t}
-                        className="px-1.5 py-0.5 rounded bg-black/50 text-[9px] font-bold"
-                        style={{ color: TRAIT_META[t].color }}
-                      >
-                        {TRAIT_META[t].jp} {TRAIT_META[t].en}
+                      <span className="flex items-center gap-1 text-[11px] font-black bg-black/70 px-1.5 py-0.5 rounded shrink-0">
+                        <span className="text-amber-300">武{card.might}</span>
+                        <span className="text-sky-300">知{card.intel}</span>
                       </span>
-                    ))}
-                  </div>
-
-                  {/* Stratagem Preview */}
-                  <div className="mt-2 pt-1.5 border-t border-white/10 text-[10px] leading-snug">
-                    <div className="flex justify-between font-bold text-amber-200">
-                      <span className="truncate">{card.stratagem.nameJp}</span>
-                      <span className="text-sky-300 shrink-0 ml-1">士気{card.stratagem.moraleCost}</span>
-                    </div>
-                    <div className="text-stone-400 line-clamp-2 mt-0.5">
-                      {card.stratagem.descriptionEn}
                     </div>
                   </div>
 
-                  {/* Selected Indicator */}
-                  <div className="mt-2 flex items-center justify-end">
-                    {inDeck ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-300">
-                        <Check className="w-3.5 h-3.5" /> IN DECK
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-stone-400">
-                        <Plus className="w-3.5 h-3.5" /> Add
-                      </span>
-                    )}
+                  <div className="p-2 flex-1 flex flex-col justify-between">
+                    {/* Traits */}
+                    <div className="flex flex-wrap gap-1">
+                      {card.traits.map((t) => (
+                        <span
+                          key={t}
+                          className="px-1.5 py-0.5 rounded bg-black/50 text-[9px] font-bold"
+                          style={{ color: TRAIT_META[t].color }}
+                        >
+                          {TRAIT_META[t].jp} {TRAIT_META[t].en}
+                        </span>
+                      ))}
+                    </div>
+
+                    {/* Stratagem + Short Stratagem Preview */}
+                    <div className="mt-1.5 pt-1.5 border-t border-white/10 text-[10px] leading-snug">
+                      <div className="flex justify-between font-bold text-amber-200">
+                        <span className="truncate">{card.stratagem.nameJp}</span>
+                        <span className="text-sky-300 shrink-0 ml-1">士気{card.stratagem.moraleCost}</span>
+                      </div>
+                      <div className="text-stone-400 line-clamp-2 mt-0.5">
+                        {card.stratagem.descriptionEn}
+                      </div>
+                      <div className="mt-1 text-[9px] text-orange-300 font-bold truncate">
+                        {tankei.nameJp} (士気{tankei.moraleCost})
+                      </div>
+                    </div>
+
+                    {/* Selected / Locked Indicator */}
+                    <div className="mt-1.5 flex items-center justify-end">
+                      {inDeck ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-300">
+                          <Check className="w-3.5 h-3.5" /> IN DECK
+                        </span>
+                      ) : isLocked ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-stone-400">
+                          <Lock className="w-3 h-3" /> Unlock in 探索
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-stone-400">
+                          <Plus className="w-3.5 h-3.5" /> Add
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

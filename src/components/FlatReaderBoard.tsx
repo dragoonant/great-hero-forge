@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { CLASS_META, FACTION_META, labelBi } from '../data/i18n';
+import { getWarlordRarity, RARITY_META } from '../data/tankeiAndRarity';
 import { getEffectiveMight } from '../engine/battleEngine';
 import { BattlefieldUnit, BattleState, LanguageMode } from '../types/game';
 
@@ -317,6 +318,35 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
         {groupMode ? ' • GROUP PUSH ON' : ''}
       </div>
 
+      {/* Terrain Map Silhouettes on Flat Reader (Shows Rocks/Forests/Rivers so you can steer around them!) */}
+      {battleState.terrains.map((tz) => (
+        <div
+          key={`fr_tz_${tz.id}`}
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center text-[9px] font-black"
+          style={{
+            left: `${tz.x * 100}%`,
+            top: `${tz.y * 100}%`,
+            width: `${tz.rx * 200}%`,
+            height: `${tz.ry * 200}%`,
+            backgroundColor:
+              tz.kind === 'rock'
+                ? 'rgba(120, 113, 108, 0.45)'
+                : tz.kind === 'river'
+                ? 'rgba(14, 116, 144, 0.35)'
+                : 'rgba(22, 101, 52, 0.35)',
+            border:
+              tz.kind === 'rock'
+                ? '1px solid rgba(214, 211, 209, 0.45)'
+                : tz.kind === 'river'
+                ? '1px dashed rgba(56, 189, 248, 0.4)'
+                : '1px dashed rgba(74, 222, 128, 0.35)',
+            color: 'rgba(255,255,255,0.6)',
+          }}
+        >
+          {tz.labelJp}
+        </div>
+      ))}
+
       {/* Enemy Radar Blips on Flat Reader (Helps align Spears & Charges!) */}
       {visibleEnemies.map((enemy) => (
         <div
@@ -360,10 +390,11 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
         const isCastle = unit.zone === 'castle';
         const effMight = getEffectiveMight(unit, battleState.elapsedSec);
         const hpPct = Math.max(0, Math.min(100, (unit.hp / unit.maxHp) * 100));
+        const rarity = getWarlordRarity(unit.card.id);
+        const rMeta = RARITY_META[rarity];
 
         const cardX = isDead ? 0.16 + idx * 0.17 : unit.targetX;
         const rawCardY = isDead ? 0.87 : isCastle ? 0.87 : unit.targetY;
-        // Clamp visual Y inside [12%..87%] so cards at Enemy Gate or inside 城内 never clip off the board!
         const visualY = Math.max(0.12, Math.min(0.87, rawCardY));
         const visualX = Math.max(0.08, Math.min(0.92, cardX));
         const compactCards = playerUnits.length >= 6;
@@ -375,63 +406,73 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
             style={{
               left: `${visualX * 100}%`,
               top: `${visualY * 100}%`,
-              borderColor: isLocked ? '#34d399' : isActive ? '#38bdf8' : faction.border,
+              borderColor: isLocked ? '#34d399' : isActive ? '#38bdf8' : faction.color,
               backgroundColor: isDead ? '#1c1917' : faction.bg,
               boxShadow: isLocked
-                ? '0 0 14px rgba(52,211,153,0.7)'
+                ? '0 0 14px rgba(52,211,153,0.75)'
                 : isActive
-                ? '0 0 12px rgba(56,189,248,0.65)'
+                ? '0 0 14px rgba(56,189,248,0.75)'
                 : isSelected
-                ? '0 0 10px rgba(251,191,36,0.6)'
-                : '0 4px 10px rgba(0,0,0,0.6)',
+                ? '0 0 12px rgba(251,191,36,0.7)'
+                : rMeta.foilGlow !== 'none'
+                ? rMeta.foilGlow
+                : '0 4px 10px rgba(0,0,0,0.65)',
             }}
             className={`touch-board absolute -translate-x-1/2 -translate-y-1/2 ${
               compactCards
-                ? 'w-[46px] sm:w-[56px] h-[58px] sm:h-[68px]'
-                : 'w-[54px] sm:w-[64px] h-[68px] sm:h-[78px]'
-            } rounded-md border-2 cursor-grab active:cursor-grabbing flex flex-col justify-between p-1 transition-shadow ${
+                ? 'w-[48px] sm:w-[58px] h-[62px] sm:h-[74px]'
+                : 'w-[56px] sm:w-[68px] h-[72px] sm:h-[84px]'
+            } rounded-md border-2 cursor-grab active:cursor-grabbing flex flex-col justify-between overflow-hidden transition-shadow ${
               isDead ? 'opacity-55 grayscale' : ''
             } ${isActive ? 'z-20 scale-105' : 'z-10'}`}
           >
-            {/* Card Top Row: Cost + Class + Hotkey */}
-            <div className="flex items-center justify-between text-[9px] font-black leading-none">
-              <span className="px-1 py-0.5 rounded bg-black/65 text-amber-300">
+            {/* Full-Art Warlord Trading Card Portrait Backdrop */}
+            <img
+              src={`./art/warlords/${unit.card.id}.jpg`}
+              alt={unit.card.nameEn}
+              draggable={false}
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover object-top"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-black/88" />
+
+            {/* Card Top Row: Cost + Rarity + Class */}
+            <div className="relative z-10 flex items-center justify-between px-1 pt-0.5 text-[8px] sm:text-[9px] font-black leading-none">
+              <span className="px-1 py-0.5 rounded bg-black/80 text-amber-300">
                 {unit.card.cost.toFixed(1)}
               </span>
-              <span className="text-stone-200">{CLASS_META[unit.card.unitClass].shortJp}</span>
-              <span className="text-stone-400 text-[8px]">{idx + 1}</span>
+              <span
+                className="px-1 py-0.5 rounded text-[7px] font-black"
+                style={{ backgroundColor: rMeta.badgeBg, color: rMeta.badgeText }}
+              >
+                {rarity}
+              </span>
+              <span className="px-0.5 rounded bg-black/75 text-white">
+                {CLASS_META[unit.card.unitClass].shortJp}
+              </span>
             </div>
 
-            {/* Center Emblem / Respawn Timer */}
-            <div className="flex-1 flex flex-col items-center justify-center leading-none">
-              {isDead ? (
-                <div className="text-center">
-                  <div className="text-[8px] text-red-400 font-bold">撤退</div>
-                  <div className="text-xs font-black text-white">
-                    {Math.ceil(unit.respawnTimer)}s
-                  </div>
+            {/* Center Respawn Timer (only when dead) */}
+            {isDead && (
+              <div className="relative z-10 flex-1 flex flex-col items-center justify-center leading-none bg-black/55">
+                <div className="text-[8px] text-red-400 font-bold">撤退</div>
+                <div className="text-xs font-black text-white">
+                  {Math.ceil(unit.respawnTimer)}s
                 </div>
-              ) : (
-                <>
-                  <div className="font-serif font-black text-base sm:text-lg text-amber-100 drop-shadow">
-                    {unit.card.emblemKanji}
-                  </div>
-                  <div className="text-[8px] sm:text-[9px] font-bold text-stone-100 truncate max-w-full">
-                    {lang === 'en' ? unit.card.nameEn.split(' ').slice(-1)[0] : unit.card.nameJp}
-                  </div>
-                </>
-              )}
-            </div>
+              </div>
+            )}
 
-            {/* Bottom Stats & HP Bar */}
-            <div>
-              <div className="flex justify-between text-[8px] font-bold leading-none mb-0.5">
-                <span className={effMight > unit.card.might ? 'text-emerald-300' : 'text-amber-200'}>
+            {/* Bottom Name, Stats & HP Bar */}
+            <div className="relative z-10 px-1 pb-1 mt-auto">
+              <div className="text-[8px] sm:text-[9px] font-black text-white truncate drop-shadow text-center leading-tight">
+                {lang === 'en' ? unit.card.nameEn.split(' ').slice(-1)[0] : unit.card.nameJp}
+              </div>
+              <div className="flex justify-between text-[8px] font-black leading-none my-0.5">
+                <span className={effMight > unit.card.might ? 'text-emerald-300' : 'text-amber-300'}>
                   武{effMight}
                 </span>
-                <span className="text-sky-200">知{unit.card.intel}</span>
+                <span className="text-sky-300">知{unit.card.intel}</span>
               </div>
-              <div className="w-full h-1.5 bg-black/75 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-black/80 rounded-full overflow-hidden">
                 <div
                   className="h-full transition-all"
                   style={{

@@ -2,18 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { TacticalAI } from '../ai/tacticalAi';
 import { AI_PRESET_DECKS, PRESET_DECKS, validateDeck } from '../data/decks';
 import { DOJO_DRILLS } from '../data/drills';
+import { BATTLEFIELD_MAPS, GUNYUUDEN_CHAPTERS } from '../data/mapsAndCampaigns';
 import { ARTIFACTS, STYLES } from '../data/stylesAndArtifacts';
+import { getTankeiForCard, getWarlordRarity } from '../data/tankeiAndRarity';
 import { WARLORDS } from '../data/warlords';
+import { getWarlordQuote } from '../data/warlordQuotes';
 import { getViewportMetrics, projectToScreen, screenToField } from '../renderer/battlefieldRenderer';
 import { AIDifficulty } from '../types/game';
 import {
   activateArtifact,
   activateStratagem,
   activateStyle,
+  activateTankei,
   COUNT_DURATION_SEC,
   createBattleState,
   getCasterUnit,
   getDisplayCount,
+  pivotUnitFacing,
   setUnitTarget,
   stepBattleState,
   toggleStratagemLock,
@@ -396,6 +401,54 @@ describe('Eiketsu Taisen 60Hz Battle Engine', () => {
         expect(back.fx).toBeCloseTo(pt.x, 2);
         expect(back.fy).toBeCloseTo(pt.y, 2);
       }
+    }
+  });
+
+  it('supports Terrain Maps, Castle Rotation (城内ローテ), Short Stratagems (短計), Pivot, Replay & all Gunyuuden chapters', () => {
+    expect(BATTLEFIELD_MAPS.length).toBeGreaterThanOrEqual(5);
+    expect(GUNYUUDEN_CHAPTERS.length).toBe(5);
+    for (const ch of GUNYUUDEN_CHAPTERS) {
+      expect(validateDeck(ch.enemyDeck.cardIds).valid).toBe(true);
+    }
+
+    const s = createBattleState({
+      playerDeck: PRESET_DECKS[0],
+      enemyDeck: PRESET_DECKS[1],
+      mapId: 'map_okehazama',
+      skipScout: true,
+    });
+    advanceSec(s, 2.5);
+
+    // Rock obstacle exists & replay frames are recording
+    expect(s.terrains.some((t) => t.kind === 'rock')).toBe(true);
+    expect(s.replayFrames.length).toBeGreaterThan(0);
+
+    // Short Stratagem (短計)
+    const u = s.units.find((x) => x.team === 'player')!;
+    s.player.activeUnitUid = u.uid;
+    s.player.morale = 4;
+    expect(activateTankei(s, 'player')).toBe(true);
+    expect(s.drillTankeiCount).toBe(1);
+    expect(u.tankeiCooldown).toBeGreaterThan(0);
+
+    // In-place card pivot
+    pivotUnitFacing(s, u.uid, 0.5);
+    expect(u.facingAngle).toBeCloseTo(0.5, 2);
+
+    // True Castle Rotation even while in melee near own castle!
+    u.x = 0.5;
+    u.y = 0.87;
+    u.inMelee = true;
+    setUnitTarget(s, u.uid, 0.5, 0.95, true);
+    advanceSec(s, 0.7);
+    expect(u.zone).toBe('castle');
+  });
+
+  it('provides Rarity, Short Stratagem (短計), and authentic Battle Cry Quotes for all 36 warlords', () => {
+    for (const w of WARLORDS) {
+      expect(['N', 'R', 'SR', 'ER']).toContain(getWarlordRarity(w.id));
+      expect(getTankeiForCard(w.id, w.unitClass).moraleCost).toBeLessThanOrEqual(2);
+      expect(getWarlordQuote(w.id).jp.length).toBeGreaterThan(3);
     }
   });
 });

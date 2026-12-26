@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Columns2,
+  Compass,
   FastForward,
+  Film,
   Flame,
   Hand,
   Home,
   Lock,
+  Music,
   Pause,
   Play,
   RotateCcw,
@@ -22,16 +25,20 @@ import { TacticalAI } from '../ai/tacticalAi';
 import { soundEngine } from '../audio/soundEngine';
 import { CutInOverlay } from '../components/CutInOverlay';
 import { FlatReaderBoard } from '../components/FlatReaderBoard';
+import { ReplayViewerModal } from '../components/ReplayViewerModal';
 import { DOJO_DRILLS, getDrillById } from '../data/drills';
 import { CLASS_META, FACTION_META, labelBi } from '../data/i18n';
 import { getArtifactById, getStyleById, STYLES } from '../data/stylesAndArtifacts';
+import { getTankeiForCard } from '../data/tankeiAndRarity';
 import {
   activateArtifact,
   activateStratagem,
   activateStyle,
+  activateTankei,
   createBattleState,
   getCasterUnit,
   getDisplayCount,
+  pivotUnitFacing,
   selectPlayerStyle,
   setUnitTarget,
   startMatchFromScout,
@@ -58,6 +65,8 @@ interface ArcadeCabinetScreenProps {
   playerDeck: DeckConfig;
   enemyDeck: DeckConfig;
   difficulty: AIDifficulty;
+  mapId?: string;
+  chapterId?: string | null;
   drillId: string | null;
   lang: LanguageMode;
   muted: boolean;
@@ -65,6 +74,7 @@ interface ArcadeCabinetScreenProps {
   onSetLang: (l: LanguageMode) => void;
   onToggleMute: () => void;
   onDrillCompleted: (drillId: string) => void;
+  onMatchFinished?: (result: { winner: 'player' | 'enemy' | 'draw' | null; chapterId: string | null; drillId: string | null }) => void;
   onNextDrill: (nextDrillId: string) => void;
   onExit: () => void;
 }
@@ -73,6 +83,8 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
   playerDeck,
   enemyDeck,
   difficulty,
+  mapId = 'map_plains',
+  chapterId = null,
   drillId,
   lang,
   muted,
@@ -80,6 +92,7 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
   onSetLang,
   onToggleMute,
   onDrillCompleted,
+  onMatchFinished,
   onNextDrill,
   onExit,
 }) => {
@@ -90,6 +103,8 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
     createBattleState({
       playerDeck,
       enemyDeck,
+      mapId,
+      chapterId,
       drillId,
     })
   );
@@ -101,11 +116,15 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
   } | null>(null);
   const canvasLastTapRef = useRef<{ uid: string; time: number } | null>(null);
   const drillRecordedRef = useRef<boolean>(false);
+  const matchRewardRecordedRef = useRef<boolean>(false);
 
   // React UI snapshot synced at ~15Hz (60fps canvas renders directly from stateRef)
   const [uiTick, setUiTick] = useState(0);
   const [groupMode, setGroupMode] = useState(false);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('auto');
+  const [showReplay, setShowReplay] = useState(false);
+  const [bgmOn, setBgmOn] = useState(() => soundEngine.isBgmEnabled());
+  const [voiceOn, setVoiceOn] = useState(() => soundEngine.isVoiceEnabled());
   const [showTips, setShowTips] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
@@ -115,13 +134,17 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
   const resetBattle = useCallback(() => {
     aiRef.current.reset();
     drillRecordedRef.current = false;
+    matchRewardRecordedRef.current = false;
+    setShowReplay(false);
     stateRef.current = createBattleState({
       playerDeck,
       enemyDeck,
+      mapId,
+      chapterId,
       drillId,
     });
     setUiTick((t) => t + 1);
-  }, [playerDeck, enemyDeck, drillId]);
+  }, [playerDeck, enemyDeck, mapId, chapterId, drillId]);
 
   // Re-initialize when props change (e.g. moving to Next Drill)
   useEffect(() => {
@@ -146,10 +169,30 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
         soundEngine.playBatch(st.pendingSfx);
         st.pendingSfx = [];
       }
+      if (st.pendingVoices.length > 0) {
+        soundEngine.playVoices(st.pendingVoices);
+        st.pendingVoices = [];
+      }
+
+      // Dynamic Taiko + Shamisen Arcade BGM!
+      if (st.phase === 'battle' && !st.paused) {
+        soundEngine.startBgm(getDisplayCount(st) <= 15);
+        soundEngine.setBgmUrgent(getDisplayCount(st) <= 15);
+      } else {
+        soundEngine.stopBgm();
+      }
 
       if (st.drillId && st.drillCompleted && !drillRecordedRef.current) {
         drillRecordedRef.current = true;
         onDrillCompleted(st.drillId);
+      }
+      if (st.phase === 'finished' && !matchRewardRecordedRef.current) {
+        matchRewardRecordedRef.current = true;
+        onMatchFinished?.({
+          winner: st.winner,
+          chapterId: st.chapterId,
+          drillId: st.drillId,
+        });
       }
 
       // Render 2.5D Battlefield Canvas at high DPI
@@ -183,8 +226,11 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
     };
 
     rafId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(rafId);
-  }, [difficulty, lang, onDrillCompleted]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      soundEngine.stopBgm();
+    };
+  }, [difficulty, lang, onDrillCompleted, onMatchFinished]);
 
   // Action Handlers
   const handleMoveUnit = useCallback((uid: string, fx: number, fy: number, setActive = true) => {
@@ -228,6 +274,31 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
     setUiTick((t) => t + 1);
   }, []);
 
+  const handleActivateTankei = useCallback(() => {
+    soundEngine.unlock();
+    activateTankei(stateRef.current, 'player');
+    setUiTick((t) => t + 1);
+  }, []);
+
+  // In-Place Card Pivot (カード回転): aims active Spearman/Gunner at nearest threat without walking!
+  const handlePivotActive = useCallback(() => {
+    soundEngine.unlock();
+    const st = stateRef.current;
+    const u = st.units.find((x) => x.uid === st.player.activeUnitUid && x.zone === 'field');
+    if (!u) return;
+    const enemies = st.units.filter((e) => e.team === 'enemy' && e.zone === 'field' && !e.isAmbushHidden);
+    if (enemies.length > 0) {
+      const nearest = enemies.sort(
+        (a, b) => Math.hypot(a.x - u.x, a.y - u.y) - Math.hypot(b.x - u.x, b.y - u.y)
+      )[0];
+      pivotUnitFacing(st, u.uid, Math.atan2(nearest.y - u.y, nearest.x - u.x));
+    } else {
+      pivotUnitFacing(st, u.uid, u.facingAngle + Math.PI / 4);
+    }
+    st.pendingSfx.push('button_click');
+    setUiTick((t) => t + 1);
+  }, []);
+
   // Desktop Keyboard Shortcuts matching Real Cabinet Ergonomics
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -252,6 +323,12 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
       } else if (key === 'f') {
         e.preventDefault();
         handleActivateArtifact();
+      } else if (key === 't') {
+        e.preventDefault();
+        handleActivateTankei();
+      } else if (key === 'g') {
+        e.preventDefault();
+        handlePivotActive();
       } else if (key === 'w' || key === 's' || key === 'd') {
         e.preventDefault();
         handleTriggerClassAction();
@@ -274,7 +351,9 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
   }, [
     handleActivateArtifact,
     handleActivateStyle,
+    handleActivateTankei,
     handleCastStratagem,
+    handlePivotActive,
     handleSelectActive,
     handleToggleLock,
     handleTriggerClassAction,
@@ -400,6 +479,17 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
   const canUseArtifact =
     st.phase === 'battle' && !st.player.artifactUsed && displayCount <= st.player.artifactReadyCount;
 
+  const casterTankei = caster ? getTankeiForCard(caster.card.id, caster.card.unitClass) : null;
+  const canUseTankei =
+    st.phase === 'battle' &&
+    Boolean(
+      caster &&
+        caster.zone === 'field' &&
+        casterTankei &&
+        caster.tankeiCooldown <= 0 &&
+        st.player.morale >= casterTankei.moraleCost - 0.01
+    );
+
   const activeSupportsManualAction =
     activeUnit &&
     activeUnit.zone === 'field' &&
@@ -514,6 +604,32 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
               title="Switch Bilingual / Pure JP / EN"
             >
               {lang === 'bilingual' ? '日/EN' : lang === 'jp' ? '日' : 'EN'}
+            </button>
+            <button
+              onClick={() => {
+                const next = !bgmOn;
+                setBgmOn(next);
+                soundEngine.setBgmEnabled(next);
+              }}
+              className={`p-1 rounded bg-black/70 border ${
+                bgmOn ? 'border-amber-400/60 text-amber-300' : 'border-stone-700 text-stone-500'
+              }`}
+              title="Toggle Taiko/Shamisen Battle BGM"
+            >
+              <Music className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => {
+                const next = !voiceOn;
+                setVoiceOn(next);
+                soundEngine.setVoiceEnabled(next);
+              }}
+              className={`px-1.5 py-1 rounded bg-black/70 border text-[10px] font-bold ${
+                voiceOn ? 'border-emerald-400/60 text-emerald-300' : 'border-stone-700 text-stone-500'
+              }`}
+              title="Toggle Japanese Arcade Announcer & Warlord Voices"
+            >
+              声
             </button>
             <button
               onClick={onToggleMute}
@@ -910,19 +1026,19 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
               <div className="text-[9px] opacity-80 font-mono">F</div>
             </button>
 
-            {/* Quick Helpers: Class Action + Group Push */}
+            {/* Quick Helpers: Class Action + Short Stratagem (短計) + Pivot + Group Push */}
             <div className="grid grid-cols-2 gap-1">
               <button
                 onClick={() => handleTriggerClassAction()}
                 disabled={!activeSupportsManualAction}
                 title="Trigger Spear Thrust (W), Sword Slash (S), or Gun Volley (D)"
-                className={`py-2 rounded-xl border-2 text-[9px] font-black flex flex-col items-center justify-center active:scale-95 ${
+                className={`py-1.5 rounded-xl border-2 text-[9px] font-black flex flex-col items-center justify-center active:scale-95 ${
                   activeSupportsManualAction
                     ? 'bg-gradient-to-b from-amber-400 to-amber-600 border-yellow-200 text-black shadow-md'
                     : 'bg-stone-900 border-stone-800 text-stone-600'
                 }`}
               >
-                <Zap className="w-3.5 h-3.5" />
+                <Zap className="w-3 h-3" />
                 <span>
                   {activeUnit?.card.unitClass === 'spear'
                     ? '槍撃'
@@ -934,26 +1050,47 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
                 </span>
               </button>
               <button
+                onClick={handleActivateTankei}
+                disabled={!canUseTankei}
+                title={casterTankei ? `${casterTankei.nameEn} (${casterTankei.moraleCost} Morale): ${casterTankei.descriptionEn} [Hotkey T]` : 'Short Stratagem (T)'}
+                className={`py-1.5 rounded-xl border-2 text-[9px] font-black flex flex-col items-center justify-center active:scale-95 ${
+                  canUseTankei
+                    ? 'bg-gradient-to-b from-orange-500 to-orange-700 border-amber-200 text-white shadow'
+                    : 'bg-orange-950/35 border-orange-900/50 text-orange-300/40'
+                }`}
+              >
+                <span>短計</span>
+                <span className="text-[7px] font-mono">T ({casterTankei?.moraleCost ?? 1})</span>
+              </button>
+              <button
+                onClick={handlePivotActive}
+                title="In-Place Card Pivot: Turn Spear/Gun toward nearest enemy without walking (Hotkey G)"
+                className="py-1 rounded-lg border bg-stone-900 border-stone-700 text-sky-200 hover:border-sky-400 text-[8px] font-black flex items-center justify-center gap-0.5"
+              >
+                <Compass className="w-3 h-3" />
+                <span>向(G)</span>
+              </button>
+              <button
                 onClick={() => setGroupMode((g) => !g)}
                 title="Group Push: Slide all units together (Hotkey A)"
-                className={`py-1.5 rounded-xl border text-[9px] font-black flex flex-col items-center justify-center ${
+                className={`py-1 rounded-lg border text-[8px] font-black flex items-center justify-center gap-0.5 ${
                   groupMode
                     ? 'bg-amber-500 text-black border-amber-300'
                     : 'bg-stone-900 border-stone-700 text-stone-300 hover:border-amber-400/50'
                 }`}
               >
-                <Hand className="w-3.5 h-3.5" />
-                <span>GROUP</span>
+                <Hand className="w-3 h-3" />
+                <span>全軍</span>
               </button>
             </div>
           </div>
 
-          {/* Compact / Mobile / Horizontal-Duo Bottom Thumb-Bar (Shown when Screen 2 width < 560px) */}
-          <div className="reader-bottom-btns shrink-0 grid-cols-6 gap-1 pt-0.5">
+          {/* Compact / Mobile / Horizontal-Duo Bottom Thumb-Bar (Shown when Screen 2 width < 600px) */}
+          <div className="reader-bottom-btns shrink-0 grid-cols-7 gap-1 pt-0.5">
             <button
               onClick={handleCastStratagem}
               disabled={!canCastStratagem}
-              className={`py-2.5 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
+              className={`py-2 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
                 canCastStratagem
                   ? 'bg-gradient-to-b from-red-500 to-red-800 border-amber-300 text-white shadow-md'
                   : 'bg-red-950/40 border-red-900/60 text-red-300/45'
@@ -964,6 +1101,19 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
             </button>
 
             <button
+              onClick={handleActivateTankei}
+              disabled={!canUseTankei}
+              className={`py-2 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
+                canUseTankei
+                  ? 'bg-gradient-to-b from-orange-500 to-orange-700 border-amber-200 text-white shadow'
+                  : 'bg-orange-950/40 border-orange-900/60 text-orange-300/45'
+              }`}
+            >
+              <span className="text-[10px] font-black">短計</span>
+              <span className="text-[7px]">{casterTankei ? `士${casterTankei.moraleCost}` : 'TK'}</span>
+            </button>
+
+            <button
               onClick={handleToggleLock}
               className={`py-2 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
                 st.player.lockedUnitUid
@@ -971,7 +1121,7 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
                   : 'bg-emerald-950/50 border-emerald-700/70 text-emerald-200'
               }`}
             >
-              <span className="text-[10px] font-black">ロック</span>
+              <span className="text-[9px] font-black">ロック</span>
               <span className="text-[7px]">LOCK</span>
             </button>
 
@@ -1020,28 +1170,27 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
                   ? '射撃'
                   : '技'}
               </span>
-              <span className="text-[7px] font-bold mt-0.5">
-                {activeUnit?.card.unitClass === 'spear'
-                  ? 'THRUST'
-                  : activeUnit?.card.unitClass === 'sword'
-                  ? 'SLASH'
-                  : activeUnit?.card.unitClass === 'gun'
-                  ? 'VOLLEY'
-                  : 'ACT'}
-              </span>
+              <span className="text-[7px] font-bold mt-0.5">ACT</span>
             </button>
 
-            <button
-              onClick={() => setGroupMode((g) => !g)}
-              className={`py-2 rounded-xl border-2 flex flex-col items-center justify-center leading-none active:scale-95 ${
-                groupMode
-                  ? 'bg-amber-500 text-black border-amber-200 font-black'
-                  : 'bg-stone-900 border-stone-700 text-stone-300'
-              }`}
-            >
-              <span className="text-[10px] font-black">全軍</span>
-              <span className="text-[7px]">GROUP</span>
-            </button>
+            <div className="flex flex-col gap-1">
+              <button
+                onClick={handlePivotActive}
+                className="flex-1 rounded-lg border border-sky-600/60 bg-sky-950/50 text-sky-200 text-[8px] font-black"
+              >
+                ↻向
+              </button>
+              <button
+                onClick={() => setGroupMode((g) => !g)}
+                className={`flex-1 rounded-lg border text-[8px] font-black ${
+                  groupMode
+                    ? 'bg-amber-500 text-black border-amber-200'
+                    : 'bg-stone-900 border-stone-700 text-stone-300'
+                }`}
+              >
+                全軍
+              </button>
+            </div>
           </div>
           </div>
         </section>
@@ -1123,6 +1272,15 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
             </div>
 
             <div className="p-3 border-t border-white/10 flex flex-wrap gap-2 justify-end bg-black/40">
+              {st.replayFrames.length >= 2 && (
+                <button
+                  onClick={() => setShowReplay(true)}
+                  className="mr-auto px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5"
+                >
+                  <Film className="w-4 h-4" />
+                  <span>{labelBi('リプレイ', 'Watch Replay', lang)}</span>
+                </button>
+              )}
               <button
                 onClick={onExit}
                 className="px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 font-bold text-xs sm:text-sm"
@@ -1147,6 +1305,16 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Interactive Post-Match Replay Player */}
+      {showReplay && (
+        <ReplayViewerModal
+          frames={st.replayFrames}
+          markers={st.replayMarkers}
+          mapId={st.mapId}
+          lang={lang}
+          onClose={() => setShowReplay(false)}
+        />
       )}
     </div>
   );
