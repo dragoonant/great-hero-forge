@@ -94,11 +94,18 @@ body,
 }
 
 /* Container-query adaptive Flat Reader Deck + 4 Cabinet Buttons
-   Prevents buttons from crushing the Flat Reader on portrait phones OR horizontal Duo split! */
+   IMPORTANT: @container can only style DESCENDANTS of .reader-shell, never .reader-shell itself! */
 .reader-shell {
   container-type: inline-size;
+  width: 100%;
+  height: 100%;
+}
+
+.reader-inner {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  height: 100%;
 }
 
 .reader-side-btns {
@@ -109,8 +116,8 @@ body,
   display: grid;
 }
 
-@container (min-width: 560px) {
-  .reader-shell {
+@container (min-width: 600px) {
+  .reader-inner {
     flex-direction: row;
   }
   .reader-side-btns {

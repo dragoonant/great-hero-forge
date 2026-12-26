@@ -212,16 +212,16 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
 
         if (canGesture) {
           // Swordsman Swirl / rapid back-and-forth (斬撃)
-          if (unit.card.unitClass === 'sword' && track.angleAccum > 2.0 && winVelocity > 0.35) {
+          if (unit.card.unitClass === 'sword' && track.angleAccum > 1.8 && winVelocity > 0.3) {
             onTriggerClassAction(unit.uid, winAngle);
             track.lastFlickTime = now;
             track.angleAccum = 0;
           }
-          // Spearman / Gunner crisp flick (槍撃 / 射撃) — tuned for 60Hz, 120Hz iPhone & mouse
+          // Spearman / Gunner crisp flick (槍撃 / 射撃) — responsive on 60Hz/120Hz iPhone & mouse
           else if (
             (unit.card.unitClass === 'spear' || unit.card.unitClass === 'gun') &&
-            winDist >= 0.042 &&
-            winVelocity >= 0.72
+            winDist >= 0.032 &&
+            winVelocity >= 0.5
           ) {
             onTriggerClassAction(unit.uid, winAngle);
             track.lastFlickTime = now;
@@ -239,6 +239,24 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const track = pointersRef.current.get(e.pointerId);
     if (!track) return;
+
+    // Catch ultra-short fast flicks that complete before a second move sample
+    if (track.mode === 'single' && track.uid) {
+      const unit = playerUnits.find((u) => u.uid === track.uid);
+      const now = performance.now();
+      const totalDist = Math.hypot(track.lastFx - track.startFx, track.lastFy - track.startFy);
+      const totalSec = Math.max(0.02, (now - track.samples[0].t) / 1000);
+      if (
+        unit &&
+        (unit.card.unitClass === 'spear' || unit.card.unitClass === 'gun') &&
+        now - track.lastFlickTime > 420 &&
+        totalDist >= 0.03 &&
+        totalDist / totalSec >= 0.45
+      ) {
+        const ang = Math.atan2(track.lastFy - track.startFy, track.lastFx - track.startFx);
+        onTriggerClassAction(unit.uid, ang);
+      }
+    }
 
     if (track.mode === 'box' && boxRect) {
       const minX = Math.min(boxRect.x1, boxRect.x2);
@@ -354,9 +372,6 @@ export const FlatReaderBoard: React.FC<FlatReaderBoardProps> = ({
           <div
             key={unit.uid}
             onPointerDown={(e) => handleCardPointerDown(e, unit)}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
             style={{
               left: `${visualX * 100}%`,
               top: `${visualY * 100}%`,

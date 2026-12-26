@@ -525,7 +525,13 @@ export function triggerSpearThrust(
   if (state.phase !== 'battle') return false;
   const unit = state.units.find((u) => u.uid === uid);
   if (!unit || unit.zone !== 'field' || unit.card.unitClass !== 'spear') return false;
-  if (unit.inMelee || unit.siegeZone !== 'none' || unit.spearThrustCooldown > 0) return false;
+  if (unit.inMelee) {
+    if (unit.team === 'player') {
+      pushCallout(state, '乱戦中!', 'BACK UP OUT OF CLASH FOR SPEAR', unit.x, unit.y - 0.05, '#fbbf24');
+    }
+    return false;
+  }
+  if (unit.siegeZone !== 'none' || unit.spearThrustCooldown > 0) return false;
 
   // Smart aim assist: if no direction passed (e.g. tap ⚡技 or double-tap), aim at nearest enemy in reach!
   let angle = directionAngle ?? unit.facingAngle;

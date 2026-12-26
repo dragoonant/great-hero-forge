@@ -92,7 +92,13 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
       drillId,
     })
   );
-  const canvasDragRef = useRef<{ pointerId: number; uid: string } | null>(null);
+  const canvasDragRef = useRef<{
+    pointerId: number;
+    uid: string;
+    samples: Array<{ fx: number; fy: number; t: number }>;
+    lastFlickTime: number;
+  } | null>(null);
+  const canvasLastTapRef = useRef<{ uid: string; time: number } | null>(null);
   const drillRecordedRef = useRef<boolean>(false);
 
   // React UI snapshot synced at ~15Hz (60fps canvas renders directly from stateRef)
@@ -311,7 +317,25 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
 
     if (bestUid) {
       e.currentTarget.setPointerCapture(e.pointerId);
-      canvasDragRef.current = { pointerId: e.pointerId, uid: bestUid };
+      const fieldPos = screenToField(sx, sy, metrics);
+      const now = performance.now();
+      // Double-tap unit directly on battlefield triggers Spear Thrust / Sword Slash / Gun Volley!
+      if (
+        canvasLastTapRef.current &&
+        canvasLastTapRef.current.uid === bestUid &&
+        now - canvasLastTapRef.current.time < 340
+      ) {
+        handleTriggerClassAction(bestUid);
+        canvasLastTapRef.current = null;
+      } else {
+        canvasLastTapRef.current = { uid: bestUid, time: now };
+      }
+      canvasDragRef.current = {
+        pointerId: e.pointerId,
+        uid: bestUid,
+        samples: [{ fx: fieldPos.fx, fy: fieldPos.fy, t: now }],
+        lastFlickTime: 0,
+      };
       handleSelectActive(bestUid);
     } else if (st.player.activeUnitUid) {
       // Tap empty battlefield to march active unit there (great for mobile single-tap!)
@@ -329,6 +353,25 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
     const metrics = getViewportMetrics(rect.width, rect.height);
     const fieldPos = screenToField(e.clientX - rect.left, e.clientY - rect.top, metrics);
     handleMoveUnit(drag.uid, fieldPos.fx, fieldPos.fy, true);
+
+    const now = performance.now();
+    drag.samples.push({ fx: fieldPos.fx, fy: fieldPos.fy, t: now });
+    while (drag.samples.length > 2 && now - drag.samples[0].t > 135) {
+      drag.samples.shift();
+    }
+    const oldest = drag.samples[0];
+    const winDx = fieldPos.fx - oldest.fx;
+    const winDy = fieldPos.fy - oldest.fy;
+    const winDist = Math.hypot(winDx, winDy);
+    const winSec = Math.max(0.016, (now - oldest.t) / 1000);
+    if (now - drag.lastFlickTime > 420 && winDist >= 0.04 && winDist / winSec >= 0.6) {
+      const u = stateRef.current.units.find((x) => x.uid === drag.uid);
+      if (u && (u.card.unitClass === 'spear' || u.card.unitClass === 'gun' || u.card.unitClass === 'sword')) {
+        handleTriggerClassAction(drag.uid, Math.atan2(winDy, winDx));
+        drag.lastFlickTime = now;
+        drag.samples = [{ fx: fieldPos.fx, fy: fieldPos.fy, t: now }];
+      }
+    }
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -768,8 +811,9 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
         {/* ============================================================
             SCREEN 2 (BOTTOM / RIGHT): VIRTUAL FLAT READER + 4 CABINET BUTTONS
            ============================================================ */}
-        <section className="reader-shell relative min-h-0 min-w-0 bg-[#0b0a10] p-1.5 sm:p-2.5 gap-1.5 sm:gap-2.5">
-          {/* Left Arcade Buttons Column (Shown when Screen 2 width >= 560px) */}
+        <section className="reader-shell relative min-h-0 min-w-0 bg-[#0b0a10] p-1.5 sm:p-2.5">
+          <div className="reader-inner gap-1.5 sm:gap-2.5">
+          {/* Left Arcade Buttons Column (Shown when Screen 2 width >= 600px) */}
           <div className="reader-side-btns flex-col justify-between gap-2 w-[108px] lg:w-[136px] shrink-0">
             {/* 🔴 STRATAGEM BUTTON (計略) */}
             <button
@@ -869,14 +913,22 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
                 onClick={() => handleTriggerClassAction()}
                 disabled={!activeSupportsManualAction}
                 title="Trigger Spear Thrust (W), Sword Slash (S), or Gun Volley (D)"
-                className={`py-1.5 rounded-xl border text-[9px] font-black flex flex-col items-center justify-center ${
+                className={`py-2 rounded-xl border-2 text-[9px] font-black flex flex-col items-center justify-center active:scale-95 ${
                   activeSupportsManualAction
-                    ? 'bg-amber-500/20 border-amber-400 text-amber-200 hover:bg-amber-500/35'
+                    ? 'bg-gradient-to-b from-amber-400 to-amber-600 border-yellow-200 text-black shadow-md'
                     : 'bg-stone-900 border-stone-800 text-stone-600'
                 }`}
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span>W/S/D</span>
+                <span>
+                  {activeUnit?.card.unitClass === 'spear'
+                    ? '槍撃'
+                    : activeUnit?.card.unitClass === 'sword'
+                    ? '斬撃'
+                    : activeUnit?.card.unitClass === 'gun'
+                    ? '射撃'
+                    : 'W/S/D'}
+                </span>
               </button>
               <button
                 onClick={() => setGroupMode((g) => !g)}
@@ -987,6 +1039,7 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
               <span className="text-[10px] font-black">全軍</span>
               <span className="text-[7px]">GROUP</span>
             </button>
+          </div>
           </div>
         </section>
       </div>
