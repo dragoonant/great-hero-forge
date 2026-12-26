@@ -73,6 +73,19 @@ export const App: React.FC = () => {
     soundEngine.setMuted(muted);
   }, [muted]);
 
+  // Play Sengoku Arcade Lobby BGM whenever outside battle (unlocks seamlessly on first tap/click)
+  useEffect(() => {
+    if (view !== 'battle') {
+      const startLobbyMusic = () => {
+        soundEngine.unlock();
+        soundEngine.playBgmTrack('lobby');
+      };
+      soundEngine.playBgmTrack('lobby');
+      window.addEventListener('pointerdown', startLobbyMusic, { once: true });
+      return () => window.removeEventListener('pointerdown', startLobbyMusic);
+    }
+  }, [view]);
+
   const addEn = (amount: number) => {
     setEnBalance((prev) => {
       const next = Math.max(0, prev + amount);

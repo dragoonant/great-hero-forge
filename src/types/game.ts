@@ -413,9 +413,21 @@ export interface ReplayMarker {
   color: string;
 }
 
+export type AnnouncerClipId =
+  | 'start'
+  | 'intercept'
+  | 'charge'
+  | 'gate_siege'
+  | 'siege'
+  | 'count10'
+  | 'danger'
+  | 'victory'
+  | 'defeat'
+  | 'timeup_win';
+
 export type VoiceEvent =
-  | { kind: 'announcer'; textJp: string }
-  | { kind: 'quote'; textJp: string; isEnemy?: boolean };
+  | { kind: 'announcer'; clipId: AnnouncerClipId; textJp: string }
+  | { kind: 'quote'; cardId: string; textJp: string; isEnemy?: boolean };
 
 export interface BattleState {
   phase: MatchPhase;

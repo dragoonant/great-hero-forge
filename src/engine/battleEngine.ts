@@ -945,7 +945,7 @@ export function activateStratagem(state: BattleState, team: TeamSide): boolean {
     age: 0,
     duration: 2.0,
   };
-  state.pendingVoices.push({ kind: 'quote', textJp: quote.jp, isEnemy: team === 'enemy' });
+  state.pendingVoices.push({ kind: 'quote', cardId: caster.card.id, textJp: quote.jp, isEnemy: team === 'enemy' });
   state.replayMarkers.push({
     elapsedSec: state.elapsedSec,
     count: getDisplayCount(state),
@@ -1202,7 +1202,7 @@ export function activateStyle(state: BattleState, team: TeamSide): boolean {
     age: 0,
     duration: 1.85,
   };
-  state.pendingVoices.push({ kind: 'announcer', textJp: `流派開放、${tierDef.nameJp}！` });
+  state.pendingVoices.push({ kind: 'announcer', clipId: 'charge', textJp: `流派開放、${tierDef.nameJp}！` });
   state.replayMarkers.push({
     elapsedSec: state.elapsedSec,
     count: getDisplayCount(state),
@@ -1357,7 +1357,7 @@ export function activateArtifact(state: BattleState, team: TeamSide): boolean {
     age: 0,
     duration: 1.95,
   };
-  state.pendingVoices.push({ kind: 'announcer', textJp: `戦器発動、${art.nameJp}！` });
+  state.pendingVoices.push({ kind: 'announcer', clipId: 'charge', textJp: `戦器発動、${art.nameJp}！` });
   state.replayMarkers.push({
     elapsedSec: state.elapsedSec,
     count: getDisplayCount(state),
@@ -1511,7 +1511,7 @@ export function stepBattleState(state: BattleState, rawDt: number): void {
     if (state.countdownTimer <= 0) {
       state.phase = 'battle';
       state.pendingSfx.push('gong_start');
-      state.pendingVoices.push({ kind: 'announcer', textJp: '開戦！' });
+      state.pendingVoices.push({ kind: 'announcer', clipId: 'start', textJp: '開戦！' });
       pushCallout(state, '開戦!', 'BATTLE START!', 0.5, 0.45, '#fbbf24', 'major');
     }
     return;
@@ -1525,13 +1525,13 @@ export function stepBattleState(state: BattleState, rawDt: number): void {
 
   if (!state.announcedCount10 && currCount <= 10 && state.maxTimeSec > 30) {
     state.announcedCount10 = true;
-    state.pendingVoices.push({ kind: 'announcer', textJp: '残り10カウント！' });
+    state.pendingVoices.push({ kind: 'announcer', clipId: 'count10', textJp: '残り10カウント！' });
     pushCallout(state, '残り10カウント!', '10 COUNTS LEFT!', 0.5, 0.42, '#f87171', 'major');
   }
   if (!state.announcedCastleDanger && state.player.castleHp <= 25 && state.player.castleHp > 0) {
     state.announcedCastleDanger = true;
     state.pendingSfx.push('castle_siren');
-    state.pendingVoices.push({ kind: 'announcer', textJp: '落城危機！自城を守れ！' });
+    state.pendingVoices.push({ kind: 'announcer', clipId: 'danger', textJp: '落城危機！自城を守れ！' });
     pushCallout(state, '落城危機!', 'CASTLE CRITICAL!', 0.5, 0.82, '#ef4444', 'major');
   }
 
@@ -1898,7 +1898,7 @@ function resolveInteractionsAndCombat(state: BattleState, dt: number): void {
           teamState.styleGauge = Math.min(300, teamState.styleGauge + 18 + spear.card.cost * 6);
 
           state.pendingSfx.push('intercept');
-          state.pendingVoices.push({ kind: 'announcer', textJp: '迎撃！' });
+          state.pendingVoices.push({ kind: 'announcer', clipId: 'intercept', textJp: '迎撃！' });
           state.replayMarkers.push({
             elapsedSec: state.elapsedSec,
             count: getDisplayCount(state),
@@ -2286,6 +2286,7 @@ function resolveCastleSieges(state: BattleState, dt: number): void {
       state.pendingSfx.push('siege_hit');
       state.pendingVoices.push({
         kind: 'announcer',
+        clipId: u.siegeZone === 'gate' ? 'gate_siege' : 'siege',
         textJp: u.siegeZone === 'gate' ? '城門攻城！' : '攻城成功！',
       });
       state.replayMarkers.push({
@@ -2419,14 +2420,14 @@ function checkVictory(state: BattleState): void {
     state.winReasonJp = '落城勝利！';
     state.winReasonEn = 'ENEMY CASTLE DESTROYED!';
     state.pendingSfx.push('gong_end');
-    state.pendingVoices.push({ kind: 'announcer', textJp: '落城！貴軍の勝利！' });
+    state.pendingVoices.push({ kind: 'announcer', clipId: 'victory', textJp: '落城！貴軍の勝利！' });
   } else if (state.player.castleHp <= 0) {
     state.phase = 'finished';
     state.winner = 'enemy';
     state.winReasonJp = '落城敗北…';
     state.winReasonEn = 'YOUR CASTLE FELL';
     state.pendingSfx.push('gong_end');
-    state.pendingVoices.push({ kind: 'announcer', textJp: '落城…敗北です' });
+    state.pendingVoices.push({ kind: 'announcer', clipId: 'defeat', textJp: '落城…敗北です' });
   } else if (state.timeRemainingSec <= 0) {
     state.phase = 'finished';
     state.pendingSfx.push('gong_end');
@@ -2434,12 +2435,12 @@ function checkVictory(state: BattleState): void {
       state.winner = 'player';
       state.winReasonJp = '判定勝利！';
       state.winReasonEn = 'VICTORY BY CASTLE GAUGE!';
-      state.pendingVoices.push({ kind: 'announcer', textJp: '試合終了！勝利！' });
+      state.pendingVoices.push({ kind: 'announcer', clipId: 'timeup_win', textJp: '試合終了！勝利！' });
     } else if (state.enemy.castleHp > state.player.castleHp) {
       state.winner = 'enemy';
       state.winReasonJp = '判定敗北…';
       state.winReasonEn = 'DEFEAT BY CASTLE GAUGE';
-      state.pendingVoices.push({ kind: 'announcer', textJp: '試合終了…敗北' });
+      state.pendingVoices.push({ kind: 'announcer', clipId: 'defeat', textJp: '試合終了…敗北' });
     } else {
       state.winner = 'draw';
       state.winReasonJp = '引き分け';

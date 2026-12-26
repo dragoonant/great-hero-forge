@@ -174,10 +174,12 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
         st.pendingVoices = [];
       }
 
-      // Dynamic Taiko + Shamisen Arcade BGM!
+      // Dynamic EVILAEGIS Studio Arcade BGM (Battle → Final-15 Climax → Victory Fanfare!)
       if (st.phase === 'battle' && !st.paused) {
         soundEngine.startBgm(getDisplayCount(st) <= 15);
         soundEngine.setBgmUrgent(getDisplayCount(st) <= 15);
+      } else if (st.phase === 'finished' && st.winner === 'player') {
+        soundEngine.playBgmTrack('victory');
       } else {
         soundEngine.stopBgm();
       }

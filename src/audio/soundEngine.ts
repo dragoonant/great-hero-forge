@@ -1,19 +1,58 @@
 import { SfxEvent, VoiceEvent } from '../types/game';
 
-// Japanese In-Sen Pentatonic scale (D4, Eb4, G4, A4, C5, D5) for authentic arcade Shamisen + Taiko BGM!
-const SHAMISEN_RIFF_NORMAL = [293.66, 311.13, 392.0, 440.0, 392.0, 311.13, 293.66, 220.0, 293.66, 392.0, 440.0, 523.25, 440.0, 392.0, 311.13, 293.66];
-const SHAMISEN_RIFF_URGENT = [440.0, 523.25, 587.33, 440.0, 392.0, 440.0, 523.25, 622.25, 587.33, 523.25, 440.0, 392.0, 311.13, 392.0, 440.0, 587.33];
+export type BgmTrackId = 'lobby' | 'battle' | 'climax' | 'victory';
+
+// Frequent combat SFX have 2 distinct EVILAEGIS Stable Audio 3 takes for natural arcade variety!
+const MULTI_TAKE_SFX = new Set<SfxEvent>([
+  'charge_hit',
+  'intercept',
+  'spear_thrust',
+  'slash',
+  'gun_volley',
+  'arrow_hit',
+  'siege_hit',
+]);
+
+// Per-SFX relative gain multipliers to balance punch without clipping
+const SFX_GAIN: Partial<Record<SfxEvent, number>> = {
+  gong_start: 0.95,
+  gong_end: 0.95,
+  intercept: 0.92,
+  siege_hit: 0.95,
+  stratagem: 0.9,
+  artifact: 0.9,
+  style: 0.85,
+  castle_siren: 0.88,
+  charge_hit: 0.82,
+  gun_volley: 0.72,
+  slash: 0.78,
+  spear_thrust: 0.75,
+  arrow_hit: 0.42,
+  button_click: 0.55,
+};
 
 class ArcadeSoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private bgmEnabled = true;
   private voiceEnabled = true;
-  private volume = 0.45;
-  private bgmTimer: number | null = null;
-  private bgmStep = 0;
-  private bgmUrgent = false;
-  private cachedJpVoice: SpeechSynthesisVoice | null = null;
+  private volume = 0.65;
+
+  // Web Audio decoded SFX & Voice caches for crisp, zero-latency overlapping playback
+  private bufferCache = new Map<string, AudioBuffer>();
+  private loadingPromises = new Map<string, Promise<AudioBuffer | null>>();
+  private preloadedCore = false;
+
+  // Streaming HTMLAudioElement for looping arcade BGM tracks + ducking during voices
+  private bgmAudio: HTMLAudioElement | null = null;
+  private currentBgmTrack: BgmTrackId | null = null;
+  private duckTimer: number | null = null;
+  private bgmDuckMult = 1.0;
+
+  // Current playing voice source so overlapping shouts cleanly yield to the latest callout
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private activeVoiceAudio: HTMLAudioElement | null = null;
+  private lastVoiceTimeMs = 0;
 
   public unlock(): void {
     if (typeof window === 'undefined') return;
@@ -28,25 +67,72 @@ class ArcadeSoundEngine {
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
-    this.initJpVoice();
+    if (!this.preloadedCore) {
+      this.preloadedCore = true;
+      this.preloadCoreSfx();
+    }
   }
 
-  private initJpVoice(): void {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length > 0) {
-      this.cachedJpVoice =
-        voices.find((v) => v.lang.toLowerCase().startsWith('ja')) ?? null;
+  private preloadCoreSfx(): void {
+    const core: SfxEvent[] = [
+      'gong_start',
+      'gong_end',
+      'charge_ready',
+      'charge_hit',
+      'intercept',
+      'spear_thrust',
+      'slash',
+      'gun_volley',
+      'arrow_hit',
+      'stratagem',
+      'tankei',
+      'style',
+      'artifact',
+      'siege_hit',
+      'castle_siren',
+      'unit_defeat',
+      'ambush',
+      'button_click',
+    ];
+    for (const s of core) {
+      void this.loadBuffer(`./audio/sfx/${s}.mp3`);
+      if (MULTI_TAKE_SFX.has(s)) {
+        void this.loadBuffer(`./audio/sfx/${s}_2.mp3`);
+      }
     }
+    for (const ann of ['start', 'intercept', 'gate_siege', 'siege', 'count10', 'danger', 'victory', 'defeat', 'timeup_win']) {
+      void this.loadBuffer(`./audio/voices/announcer/${ann}.mp3`);
+    }
+  }
+
+  private async loadBuffer(url: string): Promise<AudioBuffer | null> {
+    if (this.bufferCache.has(url)) return this.bufferCache.get(url)!;
+    const existing = this.loadingPromises.get(url);
+    if (existing) return existing;
+    if (typeof window === 'undefined' || !this.ctx) return null;
+
+    const p = fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((arr) => (arr && this.ctx ? this.ctx.decodeAudioData(arr.slice(0)) : null))
+      .then((buf) => {
+        if (buf) this.bufferCache.set(url, buf);
+        this.loadingPromises.delete(url);
+        return buf;
+      })
+      .catch(() => {
+        this.loadingPromises.delete(url);
+        return null;
+      });
+
+    this.loadingPromises.set(url, p);
+    return p;
   }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (muted) {
       this.stopBgm();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      this.stopActiveVoice();
     }
   }
 
@@ -56,7 +142,11 @@ class ArcadeSoundEngine {
 
   public setBgmEnabled(enabled: boolean): void {
     this.bgmEnabled = enabled;
-    if (!enabled) this.stopBgm();
+    if (!enabled) {
+      this.stopBgm();
+    } else if (this.currentBgmTrack) {
+      this.playBgmTrack(this.currentBgmTrack);
+    }
   }
 
   public isBgmEnabled(): boolean {
@@ -65,6 +155,7 @@ class ArcadeSoundEngine {
 
   public setVoiceEnabled(enabled: boolean): void {
     this.voiceEnabled = enabled;
+    if (!enabled) this.stopActiveVoice();
   }
 
   public isVoiceEnabled(): boolean {
@@ -73,87 +164,134 @@ class ArcadeSoundEngine {
 
   public setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
+    this.syncBgmVolume();
   }
 
-  // Procedural Japanese Taiko & Shamisen Battle BGM!
+  private syncBgmVolume(): void {
+    if (!this.bgmAudio) return;
+    this.bgmAudio.volume = this.muted || !this.bgmEnabled ? 0 : Math.min(1, this.volume * 0.42 * this.bgmDuckMult);
+  }
+
+  private duckBgm(durationMs = 2400): void {
+    if (typeof window === 'undefined') return;
+    this.bgmDuckMult = 0.38;
+    this.syncBgmVolume();
+    if (this.duckTimer !== null) window.clearTimeout(this.duckTimer);
+    this.duckTimer = window.setTimeout(() => {
+      this.bgmDuckMult = 1.0;
+      this.syncBgmVolume();
+      this.duckTimer = null;
+    }, durationMs);
+  }
+
+  public playBgmTrack(track: BgmTrackId): void {
+    if (typeof window === 'undefined') return;
+    if (this.currentBgmTrack === track && this.bgmAudio && !this.bgmAudio.paused) {
+      this.syncBgmVolume();
+      return;
+    }
+    this.currentBgmTrack = track;
+    if (this.muted || !this.bgmEnabled) return;
+
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      this.bgmAudio = null;
+    }
+
+    const audio = new Audio(`./audio/bgm/${track}.mp3`);
+    audio.loop = track !== 'victory';
+    audio.preload = 'auto';
+    audio.volume = Math.min(1, this.volume * 0.42 * this.bgmDuckMult);
+    this.bgmAudio = audio;
+    audio.play().catch(() => {
+      // Autoplay blocked until next user gesture — will resume seamlessly on next unlock
+    });
+  }
+
+  // Compatibility helpers called by ArcadeCabinetScreen loop
   public startBgm(urgent = false): void {
-    this.bgmUrgent = urgent;
-    if (this.muted || !this.bgmEnabled || typeof window === 'undefined') return;
-    if (this.bgmTimer !== null) return;
-    this.bgmStep = 0;
-
-    const tick = () => {
-      if (this.muted || !this.bgmEnabled) {
-        this.stopBgm();
-        return;
-      }
-      if (this.ctx && this.ctx.state === 'running') {
-        const now = this.ctx.currentTime;
-        const step = this.bgmStep % 16;
-        const master = this.ctx.createGain();
-        master.gain.value = this.volume * 0.24;
-        master.connect(this.ctx.destination);
-
-        // Taiko war drum pattern (strong on beats 0, 4, 8, 10, 12, 14)
-        if (step % 4 === 0 || (this.bgmUrgent && step % 2 === 0)) {
-          this.playTone(now, master, 'sine', step % 8 === 0 ? 96 : 118, 42, 0.16, 0.72);
-        } else if (step % 4 === 2) {
-          // Rim click (kachi)
-          this.playNoiseBurst(now, master, 0.035, 2200, 0.28);
-        }
-
-        // Shamisen sharp pluck melody
-        const riff = this.bgmUrgent ? SHAMISEN_RIFF_URGENT : SHAMISEN_RIFF_NORMAL;
-        const freq = riff[step];
-        if (step % 2 === 0 || this.bgmUrgent) {
-          this.playTone(now, master, 'sawtooth', freq, freq * 0.995, 0.13, 0.32);
-          this.playTone(now, master, 'triangle', freq * 2, freq * 1.98, 0.08, 0.18);
-        }
-
-        // Subtle shakuhachi drone every 8 steps
-        if (step === 0) {
-          this.playTone(now, master, 'sine', this.bgmUrgent ? 587.33 : 293.66, this.bgmUrgent ? 592 : 291, 0.65, 0.16);
-        }
-      }
-
-      this.bgmStep += 1;
-      const intervalMs = this.bgmUrgent ? 145 : 195;
-      this.bgmTimer = window.setTimeout(tick, intervalMs);
-    };
-
-    this.bgmTimer = window.setTimeout(tick, 180);
+    this.playBgmTrack(urgent ? 'climax' : 'battle');
   }
 
   public setBgmUrgent(urgent: boolean): void {
-    this.bgmUrgent = urgent;
+    if (this.currentBgmTrack === 'battle' && urgent) {
+      this.playBgmTrack('climax');
+    } else if (this.currentBgmTrack === 'climax' && !urgent) {
+      this.playBgmTrack('battle');
+    }
   }
 
   public stopBgm(): void {
-    if (this.bgmTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.bgmTimer);
-      this.bgmTimer = null;
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      this.bgmAudio = null;
+    }
+    this.currentBgmTrack = null;
+  }
+
+  private stopActiveVoice(): void {
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.stop();
+      } catch {
+        // ignore
+      }
+      this.activeVoiceSource = null;
+    }
+    if (this.activeVoiceAudio) {
+      this.activeVoiceAudio.pause();
+      this.activeVoiceAudio = null;
     }
   }
 
   public playVoices(events: VoiceEvent[]): void {
-    if (this.muted || !this.voiceEnabled || events.length === 0) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (!this.cachedJpVoice) this.initJpVoice();
-
-    // Only speak the highest-priority latest event so voices never backlog
-    const ev = events[events.length - 1];
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(ev.textJp);
-      utter.lang = 'ja-JP';
-      if (this.cachedJpVoice) utter.voice = this.cachedJpVoice;
-      utter.rate = ev.kind === 'announcer' ? 1.18 : 1.12;
-      utter.pitch = ev.kind === 'announcer' ? 0.85 : ev.isEnemy ? 0.82 : 1.08;
-      utter.volume = Math.min(1, this.volume * 1.35);
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Ignore browser speech errors gracefully
+    if (this.muted || !this.voiceEnabled || events.length === 0 || typeof window === 'undefined') {
+      return;
     }
+    // Prefer Warlord Cut-In quote over generic announcer callout in the same frame
+    const quoteEv = events.find((e) => e.kind === 'quote');
+    const ev = quoteEv ?? events[events.length - 1];
+
+    const now = performance.now();
+    // Avoid spamming announcer clips faster than 650ms unless it's a Cut-In quote
+    if (ev.kind === 'announcer' && now - this.lastVoiceTimeMs < 650) return;
+    this.lastVoiceTimeMs = now;
+
+    const url =
+      ev.kind === 'quote'
+        ? `./audio/voices/warlords/${ev.cardId}.mp3`
+        : `./audio/voices/announcer/${ev.clipId}.mp3`;
+
+    this.duckBgm(ev.kind === 'quote' ? 2800 : 1600);
+    this.playVoiceUrl(url);
+  }
+
+  private playVoiceUrl(url: string): void {
+    this.stopActiveVoice();
+    if (!this.ctx) this.unlock();
+
+    const cached = this.bufferCache.get(url);
+    if (cached && this.ctx && this.ctx.state === 'running') {
+      const src = this.ctx.createBufferSource();
+      const g = this.ctx.createGain();
+      src.buffer = cached;
+      g.gain.value = Math.min(1.25, this.volume * 1.15);
+      src.connect(g);
+      g.connect(this.ctx.destination);
+      src.start();
+      this.activeVoiceSource = src;
+      src.onended = () => {
+        if (this.activeVoiceSource === src) this.activeVoiceSource = null;
+      };
+      return;
+    }
+
+    // Stream immediately with HTMLAudioElement while caching into Web Audio for next cast!
+    const audio = new Audio(url);
+    audio.volume = Math.min(1, this.volume * 0.95);
+    this.activeVoiceAudio = audio;
+    audio.play().catch(() => {});
+    void this.loadBuffer(url);
   }
 
   public playBatch(events: SfxEvent[]): void {
@@ -175,145 +313,44 @@ class ArcadeSoundEngine {
     if (!this.ctx) this.unlock();
     if (!this.ctx || this.ctx.state !== 'running') return;
 
-    const now = this.ctx.currentTime;
-    const gainMaster = this.ctx.createGain();
-    gainMaster.gain.value = this.volume;
-    gainMaster.connect(this.ctx.destination);
+    const useTake2 = MULTI_TAKE_SFX.has(event) && Math.random() < 0.5;
+    const primaryUrl = `./audio/sfx/${event}.mp3`;
+    const url = useTake2 ? `./audio/sfx/${event}_2.mp3` : primaryUrl;
+    const buf = this.bufferCache.get(url) ?? this.bufferCache.get(primaryUrl);
 
-    switch (event) {
-      case 'gong_start':
-      case 'gong_end':
-        this.playTaikoGong(now, gainMaster, event === 'gong_start' ? 110 : 88);
-        break;
-      case 'charge_ready':
-        this.playTone(now, gainMaster, 'sawtooth', 320, 620, 0.18, 0.14);
-        break;
-      case 'charge_hit':
-        this.playNoiseBurst(now, gainMaster, 0.16, 480, 0.32);
-        this.playTone(now, gainMaster, 'triangle', 150, 52, 0.22, 0.35);
-        break;
-      case 'intercept':
-        this.playTone(now, gainMaster, 'square', 880, 1420, 0.11, 0.25);
-        this.playTone(now + 0.06, gainMaster, 'triangle', 1240, 420, 0.24, 0.28);
-        break;
-      case 'spear_thrust':
-        this.playTone(now, gainMaster, 'sawtooth', 520, 920, 0.12, 0.16);
-        break;
-      case 'slash':
-        this.playNoiseBurst(now, gainMaster, 0.14, 2400, 0.24);
-        this.playTone(now, gainMaster, 'sawtooth', 980, 260, 0.16, 0.18);
-        break;
-      case 'gun_volley':
-        this.playNoiseBurst(now, gainMaster, 0.09, 1400, 0.28);
-        this.playTone(now, gainMaster, 'square', 220, 70, 0.09, 0.2);
-        break;
-      case 'arrow_hit':
-        this.playTone(now, gainMaster, 'triangle', 740, 480, 0.05, 0.08);
-        break;
-      case 'stratagem':
-        this.playChord(now, gainMaster, [293.66, 440, 587.33, 880], 0.55, 0.24);
-        break;
-      case 'tankei':
-        this.playTone(now, gainMaster, 'triangle', 587.33, 1174.66, 0.18, 0.25);
-        this.playNoiseBurst(now, gainMaster, 0.08, 1900, 0.18);
-        break;
-      case 'style':
-        this.playChord(now, gainMaster, [329.63, 493.88, 659.25], 0.45, 0.22);
-        break;
-      case 'artifact':
-        this.playChord(now, gainMaster, [261.63, 392, 523.25, 783.99], 0.65, 0.28);
-        break;
-      case 'siege_hit':
-        this.playTone(now, gainMaster, 'sine', 96, 36, 0.42, 0.45);
-        this.playNoiseBurst(now, gainMaster, 0.24, 340, 0.34);
-        break;
-      case 'castle_siren':
-        this.playTone(now, gainMaster, 'sawtooth', 680, 880, 0.22, 0.24);
-        this.playTone(now + 0.24, gainMaster, 'sawtooth', 680, 880, 0.22, 0.24);
-        break;
-      case 'unit_defeat':
-        this.playTone(now, gainMaster, 'sawtooth', 260, 95, 0.34, 0.22);
-        break;
-      case 'ambush':
-        this.playTone(now, gainMaster, 'square', 440, 880, 0.18, 0.22);
-        break;
-      case 'button_click':
-        this.playTone(now, gainMaster, 'sine', 640, 840, 0.05, 0.12);
-        break;
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      const g = this.ctx.createGain();
+      src.buffer = buf;
+      // Subtle +/- 4% pitch variation on repeated hits keeps combat sounding organic
+      src.playbackRate.value = MULTI_TAKE_SFX.has(event) ? 0.96 + Math.random() * 0.08 : 1.0;
+      g.gain.value = this.volume * (SFX_GAIN[event] ?? 0.8);
+      src.connect(g);
+      g.connect(this.ctx.destination);
+      src.start();
+      return;
     }
+
+    // Kick off async buffer load & play lightweight fallback synth on the very first uncached hit
+    void this.loadBuffer(url);
+    this.playFallbackSynth(event);
   }
 
-  private playTone(
-    start: number,
-    dest: AudioNode,
-    type: OscillatorType,
-    freqStart: number,
-    freqEnd: number,
-    dur: number,
-    vol: number
-  ): void {
+  private playFallbackSynth(event: SfxEvent): void {
     if (!this.ctx) return;
+    const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freqStart, start);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), start + dur);
-    g.gain.setValueAtTime(vol, start);
-    g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+    osc.type = event === 'button_click' ? 'sine' : 'triangle';
+    const f = event === 'intercept' ? 920 : event === 'siege_hit' ? 90 : 420;
+    osc.frequency.setValueAtTime(f, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, f * 0.5), now + 0.12);
+    g.gain.setValueAtTime(this.volume * 0.2, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
     osc.connect(g);
-    g.connect(dest);
-    osc.start(start);
-    osc.stop(start + dur + 0.02);
-  }
-
-  private playChord(
-    start: number,
-    dest: AudioNode,
-    freqs: number[],
-    dur: number,
-    vol: number
-  ): void {
-    freqs.forEach((f, idx) => {
-      this.playTone(start + idx * 0.035, dest, 'triangle', f, f * 1.01, dur, vol / freqs.length);
-    });
-  }
-
-  private playTaikoGong(start: number, dest: AudioNode, baseFreq: number): void {
-    this.playTone(start, dest, 'sine', baseFreq, baseFreq * 0.45, 0.75, 0.45);
-    this.playTone(start, dest, 'triangle', baseFreq * 2.1, baseFreq * 1.95, 0.9, 0.2);
-    this.playNoiseBurst(start, dest, 0.15, 600, 0.25);
-  }
-
-  private playNoiseBurst(
-    start: number,
-    dest: AudioNode,
-    dur: number,
-    filterFreq: number,
-    vol: number
-  ): void {
-    if (!this.ctx) return;
-    const bufferSize = Math.floor(this.ctx.sampleRate * dur);
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = filterFreq;
-
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(vol, start);
-    g.gain.exponentialRampToValueAtTime(0.001, start + dur);
-
-    noise.connect(filter);
-    filter.connect(g);
-    g.connect(dest);
-    noise.start(start);
-    noise.stop(start + dur + 0.02);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
   }
 }
 
