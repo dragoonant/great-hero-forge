@@ -1,7 +1,9 @@
 import { validateDeck } from '../data/decks';
 import { getDrillById } from '../data/drills';
+import { FACTION_META } from '../data/i18n';
 import { getArtifactById, getStyleById } from '../data/stylesAndArtifacts';
 import { getWarlordById } from '../data/warlords';
+import { getWarlordQuote } from '../data/warlordQuotes';
 import {
   ActiveBuff,
   BattlefieldUnit,
@@ -306,6 +308,8 @@ export function createBattleState(options: CreateBattleOptions): BattleState {
     projectiles: [],
     areaVfxs: [],
     callouts: [],
+    activeCutIn: null,
+    screenShake: 0,
     coachTip: null,
     winner: null,
     winReasonJp: '',
@@ -748,6 +752,29 @@ export function activateStratagem(state: BattleState, team: TeamSide): boolean {
   const st = team === 'player' ? state.stats : state.enemyStats;
   st.stratagemsCast += 1;
   state.pendingSfx.push('stratagem');
+  state.screenShake = Math.max(state.screenShake, strat.category === 'damage' ? 0.85 : 0.45);
+
+  const fac = FACTION_META[caster.card.faction];
+  const quote = getWarlordQuote(caster.card.id);
+  state.activeCutIn = {
+    id: nextId('cutin'),
+    kind: 'stratagem',
+    team,
+    faction: caster.card.faction,
+    unitClass: caster.card.unitClass,
+    emblemKanji: caster.card.emblemKanji,
+    actorNameJp: caster.card.nameJp,
+    actorNameEn: caster.card.nameEn,
+    titleJp: strat.nameJp,
+    titleEn: strat.nameEn,
+    quoteJp: quote.jp,
+    quoteEn: quote.en,
+    effectEn: strat.descriptionEn,
+    color: fac.color,
+    bgColor: fac.bg,
+    age: 0,
+    duration: 2.0,
+  };
 
   const casterIntel = getEffectiveIntel(caster, state.elapsedSec);
   const durationScale = 1 + (casterIntel - 6) * 0.05;
@@ -978,6 +1005,24 @@ export function activateStyle(state: BattleState, team: TeamSide): boolean {
     styleDef.color,
     'major'
   );
+  state.screenShake = Math.max(state.screenShake, 0.5);
+  state.activeCutIn = {
+    id: nextId('cutin'),
+    kind: 'style',
+    team,
+    emblemKanji: nextTier === 1 ? '壱' : nextTier === 2 ? '弐' : '参',
+    actorNameJp: styleDef.nameJp,
+    actorNameEn: styleDef.nameEn,
+    titleJp: tierDef.nameJp,
+    titleEn: tierDef.nameEn,
+    quoteJp: `流派開放・${nextTier === 1 ? '壱' : nextTier === 2 ? '弐' : '参'}之型！`,
+    quoteEn: `Style Unleashed — Tier ${nextTier}!`,
+    effectEn: tierDef.descriptionEn,
+    color: styleDef.color,
+    bgColor: '#1f1233',
+    age: 0,
+    duration: 1.85,
+  };
 
   return true;
 }
@@ -1106,6 +1151,24 @@ export function activateArtifact(state: BattleState, team: TeamSide): boolean {
     art.color,
     'major'
   );
+  state.screenShake = Math.max(state.screenShake, 0.65);
+  state.activeCutIn = {
+    id: nextId('cutin'),
+    kind: 'artifact',
+    team,
+    emblemKanji: '器',
+    actorNameJp: art.categoryJp,
+    actorNameEn: art.categoryEn,
+    titleJp: art.nameJp,
+    titleEn: art.nameEn,
+    quoteJp: '秘宝・戦器発動！戦局を覆せ！',
+    quoteEn: 'Legendary Battle Art unleashed!',
+    effectEn: art.descriptionEn,
+    color: art.color,
+    bgColor: '#1f1909',
+    age: 0,
+    duration: 1.95,
+  };
   return true;
 }
 
@@ -1206,7 +1269,16 @@ export function stepBattleState(state: BattleState, rawDt: number): void {
   if (state.paused || state.phase === 'finished') return;
   const dt = Math.min(rawDt, 0.05) * state.speedMultiplier;
 
-  // Decay visual effects even during countdown
+  // Decay visual effects & cut-in & screen shake even during countdown
+  if (state.screenShake > 0) {
+    state.screenShake = Math.max(0, state.screenShake - dt * 2.8);
+  }
+  if (state.activeCutIn) {
+    state.activeCutIn.age += dt;
+    if (state.activeCutIn.age >= state.activeCutIn.duration) {
+      state.activeCutIn = null;
+    }
+  }
   for (let i = state.areaVfxs.length - 1; i >= 0; i--) {
     state.areaVfxs[i].age += dt;
     if (state.areaVfxs[i].age >= state.areaVfxs[i].duration) {
@@ -1530,6 +1602,7 @@ function resolveInteractionsAndCombat(state: BattleState, dt: number): void {
           teamState.styleGauge = Math.min(300, teamState.styleGauge + 18 + spear.card.cost * 6);
 
           state.pendingSfx.push('intercept');
+          state.screenShake = Math.max(state.screenShake, 0.72);
           state.areaVfxs.push({
             id: nextId('vfx'),
             kind: 'intercept',
@@ -1676,6 +1749,7 @@ function executeCavalryChargeHit(
   teamState.styleGauge = Math.min(300, teamState.styleGauge + 14 + cav.card.cost * 5);
 
   state.pendingSfx.push('charge_hit');
+  state.screenShake = Math.max(state.screenShake, 0.48);
   state.areaVfxs.push({
     id: nextId('vfx'),
     kind: 'charge_impact',
@@ -1906,6 +1980,7 @@ function resolveCastleSieges(state: BattleState, dt: number): void {
       enemyTeam.styleGauge = Math.min(300, enemyTeam.styleGauge + 26);
 
       state.pendingSfx.push('siege_hit');
+      state.screenShake = Math.max(state.screenShake, u.siegeZone === 'gate' ? 0.92 : 0.52);
       state.areaVfxs.push({
         id: nextId('siege'),
         kind: 'siege_hit',

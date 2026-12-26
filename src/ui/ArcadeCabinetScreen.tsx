@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { TacticalAI } from '../ai/tacticalAi';
 import { soundEngine } from '../audio/soundEngine';
+import { CutInOverlay } from '../components/CutInOverlay';
 import { FlatReaderBoard } from '../components/FlatReaderBoard';
 import { DOJO_DRILLS, getDrillById } from '../data/drills';
 import { CLASS_META, FACTION_META, labelBi } from '../data/i18n';
@@ -615,6 +616,8 @@ export const ArcadeCabinetScreen: React.FC<ArcadeCabinetScreenProps> = ({
               onContextMenu={(e) => e.preventDefault()}
               className="touch-board w-full h-full block"
             />
+            {/* Dramatic SEGA-Style Stratagem / Style / Battle Art Cut-In Overlay */}
+            <CutInOverlay cutIn={st.activeCutIn} lang={lang} />
           </div>
 
           {/* Bottom Battlefield Gauges: Style Gauge (Left) + Morale Gauge & Active Stratagem (Right) */}

@@ -90,7 +90,7 @@ export const HomeLobbyScreen: React.FC<HomeLobbyScreenProps> = ({
               英傑大戦 <span className="font-sans text-xs sm:text-sm font-bold text-amber-400/90 ml-1">WEB ARCADE TRAINER</span>
             </h1>
             <p className="text-[11px] text-stone-400 mt-0.5">
-              1:1 Arcade Practice Replica • Desktop, iPhone Duo &amp; Mobile • <span className="text-emerald-400 font-bold">v1.3</span>
+              1:1 Arcade Practice Replica • Desktop, iPhone Duo &amp; Mobile • <span className="text-amber-300 font-bold">v2.0 ARCADE VISUALS</span>
             </p>
           </div>
         </div>

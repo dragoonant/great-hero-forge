@@ -257,16 +257,21 @@ describe('Eiketsu Taisen 60Hz Battle Engine', () => {
     expect(activateStratagem(state, 'player')).toBe(true);
     expect(state.player.morale).toBeCloseTo(1, 1);
     expect(state.stats.stratagemsCast).toBe(1);
+    expect(state.activeCutIn?.kind).toBe('stratagem');
+    expect(state.activeCutIn?.titleJp).toBe('魔王の激昂');
+    expect(state.screenShake).toBeGreaterThan(0);
 
     // Style Tier 1
     state.player.styleGauge = 110;
     expect(activateStyle(state, 'player')).toBe(true);
     expect(state.player.styleTierUsed).toBe(1);
+    expect(state.activeCutIn?.kind).toBe('style');
 
     // Battle Art (once ready at count <= 92)
     state.player.artifactReadyCount = 99;
     expect(activateArtifact(state, 'player')).toBe(true);
     expect(state.player.artifactUsed).toBe(true);
+    expect(state.activeCutIn?.kind).toBe('artifact');
     expect(activateArtifact(state, 'player')).toBe(false); // once per match
   });
 

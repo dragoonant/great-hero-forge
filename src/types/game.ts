@@ -350,6 +350,26 @@ export interface DrillDef {
   }>;
 }
 
+export interface CutInEvent {
+  id: string;
+  kind: 'stratagem' | 'style' | 'artifact';
+  team: TeamSide;
+  faction?: FactionId;
+  unitClass?: UnitClass;
+  emblemKanji: string;
+  actorNameJp: string;
+  actorNameEn: string;
+  titleJp: string;
+  titleEn: string;
+  quoteJp: string;
+  quoteEn: string;
+  effectEn: string;
+  color: string;
+  bgColor: string;
+  age: number;
+  duration: number;
+}
+
 export interface BattleState {
   phase: MatchPhase;
   scoutTimer: number; // 15s pre-battle
@@ -368,6 +388,8 @@ export interface BattleState {
   projectiles: ProjectileVfx[];
   areaVfxs: AreaVfx[];
   callouts: CalloutEvent[];
+  activeCutIn: CutInEvent | null;
+  screenShake: number; // 0..1 intensity decaying rapidly
   coachTip: CoachTip | null;
 
   winner: 'player' | 'enemy' | 'draw' | null;
